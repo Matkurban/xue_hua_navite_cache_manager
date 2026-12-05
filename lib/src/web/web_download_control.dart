@@ -95,6 +95,9 @@ final class WebAsyncSemaphore {
     _drain();
   }
 
+  /// 在存在可用连接许可时按 FIFO 顺序唤醒排队中的等待者。
+  ///
+  /// Wakes queued waiters in FIFO order while permit capacity is available.
   void _drain() {
     while (_inUse < _maxPermits && _waiters.isNotEmpty) {
       final Completer<void> next = _waiters.removeAt(0);

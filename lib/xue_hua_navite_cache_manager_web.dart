@@ -62,9 +62,20 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   int _evictionCount = 0;
   Timer? _persistDebounceTimer;
 
+  /// 返回 `localStorage` 中主缓存索引的存储键名。
+  ///
+  /// Returns the `localStorage` key used for the primary cache index.
   String get _storageKey => 'xue_hua_cache_index_${_config.cacheSubdirectory}';
+
+  /// 返回 `localStorage` 中未完成断点索引的存储键名。
+  ///
+  /// Returns the `localStorage` key used for the incomplete download checkpoint index.
   String get _partialStorageKey =>
       'xue_hua_cache_partial_${_config.cacheSubdirectory}';
+
+  /// 返回 `CacheStorage` 中用于暂存未完成分片的桶名称。
+  ///
+  /// Returns the `CacheStorage` bucket name used to store partial download chunks.
   String get _partialBucketName => '${_config.cacheSubdirectory}_partial';
 
   /// 实时下载进度与生命周期事件广播流。
@@ -73,6 +84,10 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   @override
   Stream<CacheProgressEvent> get progressStream => _progressController.stream;
 
+  /// 惰性初始化内存索引与断点元数据，并触发一次异步过期断点清理。
+  ///
+  /// Lazily loads the main cache index and partial checkpoint metadata from
+  /// `localStorage`, then schedules an asynchronous purge of expired partials.
   void _ensureInitialized() {
     if (_initialized) return;
     _initialized = true;
@@ -124,6 +139,13 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     unawaited(_purgeExpiredPartials());
   }
 
+  /// 调度主缓存索引持久化，默认防抖 600ms，[immediate] 为 `true` 时立即落盘。
+  ///
+  /// Schedules persisting the main cache index with a 600ms debounce, or flushes
+  /// immediately when [immediate] is `true`.
+  ///
+  /// 参数 / Parameters:
+  /// - [immediate]: 是否跳过防抖立即写入 / Whether to flush immediately.
   void _schedulePersistIndex({bool immediate = false}) {
     _persistDebounceTimer?.cancel();
     if (immediate) {
@@ -136,6 +158,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     );
   }
 
+  /// 将主缓存索引与统计计数序列化并写入 `localStorage`。
+  ///
+  /// Serializes and writes the primary cache index and stats counters to `localStorage`.
   void _flushIndexToStorage() {
     try {
       final String payload = jsonEncode(<String, Object?>{
@@ -148,6 +173,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     } catch (_) {}
   }
 
+  /// 将当前未完成断点元数据表序列化并写入 `localStorage`。
+  ///
+  /// Serializes and writes all incomplete download checkpoint metadata to `localStorage`.
   void _flushPartialIndexToStorage() {
     try {
       final Map<String, Object?> map = <String, Object?>{
@@ -158,6 +186,17 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     } catch (_) {}
   }
 
+  /// 将输入缓存键或 URL 解析为稳定的规范化缓存键（优先使用 [customKey] 或已有键，否则取 SHA-256）。
+  ///
+  /// Resolves [keyOrUrl] into a canonical cache key (preferring [customKey] or an
+  /// existing key, otherwise hashing via SHA-256).
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 原始缓存键或 URL / Raw cache key or URL.
+  /// - [customKey]: 可选自定义缓存键 / Optional custom cache key override.
+  ///
+  /// 返回 / Returns:
+  /// 规范化后的缓存键 / Canonical cache key string.
   String _resolveKey(String keyOrUrl, {String? customKey}) {
     if (customKey != null && customKey.trim().isNotEmpty) {
       return customKey.trim();
@@ -170,9 +209,27 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return CacheHashUtils.sha256String(keyOrUrl);
   }
 
+  /// 构造指定缓存键与分片序号在 `CacheStorage` 中的虚拟 URL 键。
+  ///
+  /// Builds the synthetic `CacheStorage` URL key for chunk [index] of [key].
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 缓存键 / Cache key.
+  /// - [index]: 分片序号 / Zero-based chunk index.
+  ///
+  /// 返回 / Returns:
+  /// 虚拟分片请求 URL / Synthetic chunk URL string.
   String _partialChunkCacheUrl(String key, int index) =>
       'https://xuehua.cache.partial/$key/chunk_$index';
 
+  /// 将已下载的分片字节写入内存映射与 `CacheStorage` 断点桶。
+  ///
+  /// Stores downloaded chunk [bytes] in memory and in the partial `CacheStorage` bucket.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 缓存键 / Cache key.
+  /// - [index]: 分片序号 / Zero-based chunk index.
+  /// - [bytes]: 分片原始字节 / Raw chunk bytes.
   Future<void> _putPartialChunkBytes(
     String key,
     int index,
@@ -204,6 +261,16 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     } catch (_) {}
   }
 
+  /// 从内存或 `CacheStorage` 断点桶读取指定分片的字节数据。
+  ///
+  /// Reads persisted bytes for chunk [index] of [key] from memory or `CacheStorage`.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 缓存键 / Cache key.
+  /// - [index]: 分片序号 / Zero-based chunk index.
+  ///
+  /// 返回 / Returns:
+  /// 命中时返回分片字节数组，否则返回 `null` / Chunk bytes if found, otherwise `null`.
   Future<Uint8List?> _readPartialChunkBytes(String key, int index) async {
     final Uint8List? mem = _partialMemoryChunks[key]?[index];
     if (mem != null) return mem;
@@ -224,6 +291,12 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return null;
   }
 
+  /// 删除指定缓存键对应的断点元数据、内存分片与 `CacheStorage` 分片缓存。
+  ///
+  /// Deletes checkpoint metadata, in-memory chunks, and `CacheStorage` entries for [key].
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 缓存键 / Cache key.
   Future<void> _deletePartialData(String key) async {
     final WebPartialMeta? meta = _partialIndex.remove(key);
     _partialMemoryChunks.remove(key);
@@ -241,6 +314,12 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     }
   }
 
+  /// 清理所有已过期且非活跃的未完成断点记录及其分片数据。
+  ///
+  /// Purges all expired, non-active incomplete download checkpoints and chunk data.
+  ///
+  /// 返回 / Returns:
+  /// 被清理的过期断点数量 / Number of purged expired checkpoints.
   Future<int> _purgeExpiredPartials() async {
     final int now = DateTime.now().millisecondsSinceEpoch;
     final int ttlMs = _config.incompleteDownloadTtlSeconds * 1000;
@@ -265,6 +344,15 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return expiredKeys.length;
   }
 
+  /// 将完整文件字节写入内存缓存、创建 `Blob` 对象 URL 并持久化至浏览器 `CacheStorage`。
+  ///
+  /// Stores complete file [bytes] in memory, creates a `Blob` object URL, and persists
+  /// the response in browser `CacheStorage`.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 缓存键 / Cache key.
+  /// - [bytes]: 完整文件字节 / Complete file bytes.
+  /// - [mimeType]: 文件 MIME 类型 / File MIME type.
   Future<void> _putBrowserCacheBytes(
     String key,
     Uint8List bytes,
@@ -296,6 +384,15 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     } catch (_) {}
   }
 
+  /// 从内存或浏览器 `CacheStorage` 读取完整缓存文件字节。
+  ///
+  /// Reads cached file bytes for [key] from memory or browser `CacheStorage`.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 缓存键 / Cache key.
+  ///
+  /// 返回 / Returns:
+  /// 命中时返回字节数组，否则返回 `null` / Cached bytes if found, otherwise `null`.
   Future<Uint8List?> _readBrowserCacheBytes(String key) async {
     final Uint8List? mem = _memoryBlobs[key];
     if (mem != null) return mem;
@@ -315,6 +412,12 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return null;
   }
 
+  /// 从内存、对象 URL 映射与浏览器 `CacheStorage` 中彻底删除指定条目。
+  ///
+  /// Deletes cached bytes, revokes any `Blob` object URL, and removes [key] from `CacheStorage`.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 缓存键 / Cache key.
   Future<void> _deleteBrowserCacheEntry(String key) async {
     _memoryBlobs.remove(key);
     final String? blobUrl = _blobUrls.remove(key);
@@ -378,6 +481,17 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     }
   }
 
+  /// 执行单个去重后的下载任务生命周期：缓存命中检查、暂停/取消处理、远端变更自愈与失败回退。
+  ///
+  /// Executes the full deduplicated download lifecycle including cache hit check,
+  /// pause/cancel handling, remote mutation recovery, and stale-cache fallback.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 规范化缓存键 / Canonical cache key.
+  /// - [request]: 下载请求参数 / Download request parameters.
+  ///
+  /// 返回 / Returns:
+  /// 解析后的 [CacheFetchResult] / Resolved [CacheFetchResult].
   Future<CacheFetchResult> _executeDownload(
     String key,
     CacheRequest request,
@@ -555,6 +669,24 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     }
   }
 
+  /// 执行单次下载尝试：优先从有效断点续传，否则发起首片 Range 探测并在不支持 Range 时回退单流拉取。
+  ///
+  /// Executes one download attempt: resumes from a valid checkpoint if present,
+  /// otherwise issues a zero-extra-RTT first-chunk Range probe with single-stream fallback.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 规范化缓存键 / Canonical cache key.
+  /// - [request]: 下载请求参数 / Download request parameters.
+  /// - [existing]: 已有缓存条目（用于 304 条件重校验）/ Existing cache entry for conditional revalidation.
+  /// - [control]: 取消与暂停控制句柄 / Cancellation and pause control handle.
+  /// - [startTime]: 请求起始毫秒时间戳 / Request start timestamp in milliseconds.
+  /// - [enableChunked]: 是否启用分片下载 / Whether chunked download is enabled.
+  /// - [enableResumable]: 是否启用断点续传 / Whether resumable checkpoints are enabled.
+  /// - [threads]: 分片并发数 / Effective worker concurrency.
+  /// - [chunkSizeBytes]: 目标分片字节大小 / Target chunk size in bytes.
+  ///
+  /// 返回 / Returns:
+  /// 解析后的 [CacheFetchResult] / Resolved [CacheFetchResult].
   Future<CacheFetchResult> _performDownloadAttempt({
     required String key,
     required CacheRequest request,
@@ -833,6 +965,22 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     }
   }
 
+  /// 启动并发分片工作协程下载所有未完成分片，并在全部完成后按序组装提交至浏览器缓存。
+  ///
+  /// Runs concurrent chunk workers for all pending chunks, persists checkpoint
+  /// progress, and assembles/commits the complete file once all chunks finish.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 规范化缓存键 / Canonical cache key.
+  /// - [request]: 下载请求参数 / Download request parameters.
+  /// - [meta]: 当前分片断点元数据 / Active partial download metadata.
+  /// - [control]: 取消与暂停控制句柄 / Cancellation and pause control handle.
+  /// - [startTime]: 请求起始毫秒时间戳 / Request start timestamp in milliseconds.
+  /// - [threads]: 最大并发工作协程数 / Maximum concurrent worker count.
+  /// - [isResumed]: 是否从既有断点恢复 / Whether this execution resumed from a saved checkpoint.
+  ///
+  /// 返回 / Returns:
+  /// 解析后的 [CacheFetchResult] / Resolved [CacheFetchResult].
   Future<CacheFetchResult> _executeChunkedWorkers({
     required String key,
     required CacheRequest request,
@@ -960,6 +1108,17 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     );
   }
 
+  /// 拉取单个 Range 分片并执行强 ETag/`If-Range` 变更校验与指数退避重试。
+  ///
+  /// Fetches a single byte-range chunk with `If-Range` / strong-ETag mutation checks
+  /// and exponential backoff retries on recoverable errors.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 规范化缓存键 / Canonical cache key.
+  /// - [request]: 下载请求参数 / Download request parameters.
+  /// - [meta]: 当前分片断点元数据 / Active partial download metadata.
+  /// - [chunk]: 目标分片描述符 / Target chunk descriptor.
+  /// - [control]: 取消与暂停控制句柄 / Cancellation and pause control handle.
   Future<void> _fetchSingleChunkWithRetry({
     required String key,
     required CacheRequest request,
@@ -1091,6 +1250,19 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     }
   }
 
+  /// 执行单连接整包 `fetch()` 下载（支持 HTTP 304 条件重校验）。
+  ///
+  /// Performs a single-stream `fetch()` download with optional HTTP 304 revalidation.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 规范化缓存键 / Canonical cache key.
+  /// - [request]: 下载请求参数 / Download request parameters.
+  /// - [existing]: 已有缓存条目 / Existing cache entry if present.
+  /// - [control]: 取消与暂停控制句柄 / Cancellation and pause control handle.
+  /// - [startTime]: 请求起始毫秒时间戳 / Request start timestamp in milliseconds.
+  ///
+  /// 返回 / Returns:
+  /// 解析后的 [CacheFetchResult] / Resolved [CacheFetchResult].
   Future<CacheFetchResult> _executeSingleStreamFetch({
     required String key,
     required CacheRequest request,
@@ -1185,6 +1357,19 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     }
   }
 
+  /// 处理 HTTP 304 Not Modified 响应，刷新本地缓存条目的过期时间与校验头。
+  ///
+  /// Handles an HTTP 304 Not Modified response by extending TTL and updating validators.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 规范化缓存键 / Canonical cache key.
+  /// - [request]: 下载请求参数 / Download request parameters.
+  /// - [existing]: 原有缓存条目 / Existing cached entry.
+  /// - [response]: 浏览器 304 响应对象 / Browser 304 [web.Response].
+  /// - [startTime]: 请求起始毫秒时间戳 / Request start timestamp in milliseconds.
+  ///
+  /// 返回 / Returns:
+  /// 标记为 [CacheResultSource.revalidated] 的结果 / Revalidated [CacheFetchResult].
   CacheFetchResult _handle304Revalidated({
     required String key,
     required CacheRequest request,
@@ -1234,6 +1419,28 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     );
   }
 
+  /// 校验完整性摘要、解析 `Cache-Control` TTL、将字节提交至 `CacheStorage` 并触发配额裁剪与完成事件。
+  ///
+  /// Verifies optional checksums, resolves `Cache-Control` TTL, commits bytes to
+  /// `CacheStorage`, enforces cache quotas, and emits the completion progress event.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 规范化缓存键 / Canonical cache key.
+  /// - [request]: 下载请求参数 / Download request parameters.
+  /// - [bytes]: 完整文件字节 / Complete file bytes.
+  /// - [status]: HTTP 状态码 / HTTP status code.
+  /// - [mimeType]: 文件 MIME 类型 / File MIME type.
+  /// - [eTag]: 响应 ETag 头 / Response ETag header.
+  /// - [lastModified]: 响应 Last-Modified 头 / Response Last-Modified header.
+  /// - [cacheControl]: 响应 Cache-Control 头 / Response Cache-Control header.
+  /// - [startTime]: 请求起始毫秒时间戳 / Request start timestamp in milliseconds.
+  /// - [usedChunked]: 是否经过多线程分片下载 / Whether chunked download was used.
+  /// - [resumedFromPartial]: 是否从断点续传恢复 / Whether download resumed from partial data.
+  /// - [chunkCount]: 实际分片总数 / Total number of chunks.
+  /// - [threadsUsed]: 峰值并发工作数 / Peak concurrent worker count.
+  ///
+  /// 返回 / Returns:
+  /// 包含新条目与统计信息的 [CacheFetchResult] / Committed [CacheFetchResult].
   Future<CacheFetchResult> _commitBytes({
     required String key,
     required CacheRequest request,
@@ -1808,6 +2015,17 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return _enforceQuota(targetMaxBytes: maxBytes);
   }
 
+  /// 按当前配置的淘汰策略（LRU/LFU/FIFO/TTL）裁剪缓存，确保总大小与条目数不超过配额。
+  ///
+  /// Enforces disk-size and entry-count quotas using the configured eviction policy
+  /// (LRU/LFU/FIFO/TTL), while protecting pinned entries and [protectedKey].
+  ///
+  /// 参数 / Parameters:
+  /// - [targetMaxBytes]: 可选目标最大字节数，默认取配置值 / Optional byte budget override.
+  /// - [protectedKey]: 本次刚写入需豁免淘汰的缓存键 / Newly written key protected from eviction.
+  ///
+  /// 返回 / Returns:
+  /// 被淘汰的条目总数 / Total number of evicted entries.
   Future<int> _enforceQuota({int? targetMaxBytes, String? protectedKey}) async {
     final int maxAllowedBytes = targetMaxBytes ?? _config.maxDiskCacheBytes;
     final int maxAllowedEntries = _config.maxEntries;

@@ -398,8 +398,29 @@ class CacheHashUtils {
     return hex.toString();
   }
 
+  /// 对 32 位无符号整数 [x] 执行循环右移 [n] 位。
+  ///
+  /// Performs a 32-bit unsigned right rotation of [x] by [n] bits.
+  ///
+  /// 参数 / Parameters:
+  /// - [x]: 32 位无符号整数输入 / 32-bit unsigned integer input.
+  /// - [n]: 右移位数（0..31）/ Number of bit positions to rotate right.
+  ///
+  /// 返回 / Returns:
+  /// 循环右移后的 32 位无符号整数 / Rotated 32-bit unsigned integer.
   static int _rotr32(int x, int n) =>
       ((x >>> n) | ((x << (32 - n)) & 0xffffffff)) & 0xffffffff;
+
+  /// 对 32 位无符号整数 [x] 执行循环左移 [n] 位。
+  ///
+  /// Performs a 32-bit unsigned left rotation of [x] by [n] bits.
+  ///
+  /// 参数 / Parameters:
+  /// - [x]: 32 位无符号整数输入 / 32-bit unsigned integer input.
+  /// - [n]: 左移位数（0..31）/ Number of bit positions to rotate left.
+  ///
+  /// 返回 / Returns:
+  /// 循环左移后的 32 位无符号整数 / Rotated 32-bit unsigned integer.
   static int _rotl32(int x, int n) =>
       (((x << n) & 0xffffffff) | (x >>> (32 - n))) & 0xffffffff;
 }

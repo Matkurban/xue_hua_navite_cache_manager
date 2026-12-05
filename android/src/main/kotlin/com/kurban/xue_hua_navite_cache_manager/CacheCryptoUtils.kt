@@ -118,9 +118,9 @@ internal object CacheCryptoUtils {
     }
 
     /**
-     * 判断 `Content-Range` 是否表示 0 字节资源（`bytes */0`）。
+     * 判断 `Content-Range` 是否表示 0 字节资源（`bytes *&#47;0`）。
      *
-     * Returns whether [header] represents a zero-length resource (`bytes */0`).
+     * Returns whether [header] represents a zero-length resource (`bytes *&#47;0`).
      */
     fun isZeroLengthContentRange(header: String?): Boolean {
         if (header.isNullOrBlank()) return false

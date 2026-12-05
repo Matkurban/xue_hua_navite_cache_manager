@@ -44,12 +44,24 @@ class PigeonCacheBackend implements CacheBackend {
         onListen: _ensureProgressApiRegistered,
       );
 
+  /// 判断当前运行平台是否支持 Pigeon Native Interop（Android JNI / Apple FFI）。
+  ///
+  /// Returns whether the current platform supports Pigeon Native Interop (Android JNI / Apple FFI).
   static bool get _usesNativeInterop =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.macOS);
 
+  /// 判断异常是否源于测试环境缺少原生互操作宿主符号。
+  ///
+  /// Checks whether [error] indicates a missing native interop host symbol (e.g. in unit tests).
+  ///
+  /// 参数 / Parameters:
+  /// - [error]: 捕获的异常对象 / Caught error object.
+  ///
+  /// 返回 / Returns:
+  /// 若可安全降级到默认通道返回 `true` / `true` when falling back to standard channel is safe.
   static bool _isMissingNativeInteropHost(Object error) {
     final String typeName = error.runtimeType.toString();
     return error is UnsupportedError ||
@@ -57,6 +69,12 @@ class PigeonCacheBackend implements CacheBackend {
         typeName.contains('FailedToLoadProtocol');
   }
 
+  /// 创建宿主 [CacheHostApi] 实例，支持平台优先启用 Native Interop，失败时安全降级。
+  ///
+  /// Creates the host [CacheHostApi], preferring Native Interop where supported with safe fallback.
+  ///
+  /// 返回 / Returns:
+  /// 可用的 [CacheHostApi] 实例 / Initialized [CacheHostApi] instance.
   static CacheHostApi _createHostApi() {
     if (_usesNativeInterop) {
       try {
@@ -71,6 +89,9 @@ class PigeonCacheBackend implements CacheBackend {
     return CacheHostApi();
   }
 
+  /// 确保原生进度回调接口 [CacheProgressFlutterApi] 已完成惰性注册（幂等）。
+  ///
+  /// Lazily registers [CacheProgressFlutterApi] once to receive native progress callbacks.
   void _ensureProgressApiRegistered() {
     if (!_shouldRegisterFlutterApi || _progressApiRegistered) {
       return;
@@ -463,6 +484,15 @@ class PigeonCacheBackend implements CacheBackend {
     return _fromWireCapabilities(await _api.getCapabilities());
   }
 
+  /// 将公开的 [CacheManagerConfig] 映射为 Pigeon 传输层配置对象。
+  ///
+  /// Maps a public [CacheManagerConfig] to its Pigeon wire representation.
+  ///
+  /// 参数 / Parameters:
+  /// - [config]: 公开全局配置 / Public cache manager configuration.
+  ///
+  /// 返回 / Returns:
+  /// 传输层 [WireCacheManagerConfig] / Wire configuration payload.
   static WireCacheManagerConfig _toWireConfig(CacheManagerConfig config) {
     return WireCacheManagerConfig(
       maxDiskCacheBytes: config.maxDiskCacheBytes,
@@ -488,6 +518,15 @@ class PigeonCacheBackend implements CacheBackend {
     );
   }
 
+  /// 将公开的 [CacheRequest] 映射为 Pigeon 传输层请求对象。
+  ///
+  /// Maps a public [CacheRequest] to its Pigeon wire representation.
+  ///
+  /// 参数 / Parameters:
+  /// - [request]: 公开下载请求 / Public cache request.
+  ///
+  /// 返回 / Returns:
+  /// 传输层 [WireCacheRequest] / Wire request payload.
   static WireCacheRequest _toWireRequest(CacheRequest request) {
     return WireCacheRequest(
       url: request.url,
@@ -508,6 +547,15 @@ class PigeonCacheBackend implements CacheBackend {
     );
   }
 
+  /// 将公开淘汰策略枚举转换为传输层枚举。
+  ///
+  /// Converts [CacheEvictionPolicy] to [WireCacheEvictionPolicy].
+  ///
+  /// 参数 / Parameters:
+  /// - [policy]: 公开淘汰策略 / Public eviction policy.
+  ///
+  /// 返回 / Returns:
+  /// 传输层淘汰策略 / Wire eviction policy.
   static WireCacheEvictionPolicy _toWireEvictionPolicy(
     CacheEvictionPolicy policy,
   ) {
@@ -519,6 +567,15 @@ class PigeonCacheBackend implements CacheBackend {
     };
   }
 
+  /// 将公开校验算法枚举转换为传输层枚举。
+  ///
+  /// Converts [CacheChecksumAlgorithm] to [WireCacheChecksumAlgorithm].
+  ///
+  /// 参数 / Parameters:
+  /// - [algorithm]: 公开校验算法 / Public checksum algorithm.
+  ///
+  /// 返回 / Returns:
+  /// 传输层校验算法 / Wire checksum algorithm.
   static WireCacheChecksumAlgorithm _toWireChecksumAlgorithm(
     CacheChecksumAlgorithm algorithm,
   ) {
@@ -529,6 +586,15 @@ class PigeonCacheBackend implements CacheBackend {
     };
   }
 
+  /// 将传输层校验算法枚举转换为公开枚举。
+  ///
+  /// Converts [WireCacheChecksumAlgorithm] to [CacheChecksumAlgorithm].
+  ///
+  /// 参数 / Parameters:
+  /// - [algorithm]: 传输层校验算法 / Wire checksum algorithm.
+  ///
+  /// 返回 / Returns:
+  /// 公开校验算法 / Public checksum algorithm.
   static CacheChecksumAlgorithm _fromWireChecksumAlgorithm(
     WireCacheChecksumAlgorithm algorithm,
   ) {
@@ -539,6 +605,15 @@ class PigeonCacheBackend implements CacheBackend {
     };
   }
 
+  /// 将传输层结果来源枚举转换为公开枚举。
+  ///
+  /// Converts [WireCacheResultSource] to [CacheResultSource].
+  ///
+  /// 参数 / Parameters:
+  /// - [source]: 传输层结果来源 / Wire result source.
+  ///
+  /// 返回 / Returns:
+  /// 公开结果来源 / Public result source.
   static CacheResultSource _fromWireResultSource(WireCacheResultSource source) {
     return switch (source) {
       WireCacheResultSource.cacheHit => CacheResultSource.cacheHit,
@@ -550,6 +625,15 @@ class PigeonCacheBackend implements CacheBackend {
     };
   }
 
+  /// 将传输层传输状态枚举转换为公开枚举。
+  ///
+  /// Converts [WireCacheTransferState] to [CacheTransferState].
+  ///
+  /// 参数 / Parameters:
+  /// - [state]: 传输层传输状态 / Wire transfer state.
+  ///
+  /// 返回 / Returns:
+  /// 公开传输状态 / Public transfer state.
   static CacheTransferState _fromWireTransferState(
     WireCacheTransferState state,
   ) {
@@ -564,6 +648,15 @@ class PigeonCacheBackend implements CacheBackend {
     };
   }
 
+  /// 将传输层缓存条目转换为公开的 [CacheEntry]。
+  ///
+  /// Converts [WireCacheEntry] to a public [CacheEntry].
+  ///
+  /// 参数 / Parameters:
+  /// - [entry]: 传输层缓存条目 / Wire cache entry payload.
+  ///
+  /// 返回 / Returns:
+  /// 公开缓存条目 [CacheEntry] / Public [CacheEntry].
   static CacheEntry _fromWireEntry(WireCacheEntry entry) {
     return CacheEntry(
       key: entry.key,
@@ -584,6 +677,15 @@ class PigeonCacheBackend implements CacheBackend {
     );
   }
 
+  /// 将传输层下载结果转换为公开的 [CacheFetchResult]。
+  ///
+  /// Converts [WireCacheFetchResult] to a public [CacheFetchResult].
+  ///
+  /// 参数 / Parameters:
+  /// - [result]: 传输层下载结果 / Wire fetch result payload.
+  ///
+  /// 返回 / Returns:
+  /// 公开下载结果 [CacheFetchResult] / Public [CacheFetchResult].
   static CacheFetchResult _fromWireFetchResult(WireCacheFetchResult result) {
     final WireCacheEntry? entry = result.entry;
     if (entry == null) {
@@ -601,6 +703,15 @@ class PigeonCacheBackend implements CacheBackend {
     );
   }
 
+  /// 将传输层未完成断点记录转换为公开的 [CacheIncompleteDownload]。
+  ///
+  /// Converts [WireCacheIncompleteDownload] to a public [CacheIncompleteDownload].
+  ///
+  /// 参数 / Parameters:
+  /// - [item]: 传输层断点记录 / Wire incomplete download payload.
+  ///
+  /// 返回 / Returns:
+  /// 公开断点记录 [CacheIncompleteDownload] / Public [CacheIncompleteDownload].
   static CacheIncompleteDownload _fromWireIncompleteDownload(
     WireCacheIncompleteDownload item,
   ) {
@@ -618,6 +729,15 @@ class PigeonCacheBackend implements CacheBackend {
     );
   }
 
+  /// 将传输层统计数据转换为公开的 [CacheStats]。
+  ///
+  /// Converts [WireCacheStats] to a public [CacheStats].
+  ///
+  /// 参数 / Parameters:
+  /// - [stats]: 传输层统计对象 / Wire cache stats payload.
+  ///
+  /// 返回 / Returns:
+  /// 公开统计对象 [CacheStats] / Public [CacheStats].
   static CacheStats _fromWireStats(WireCacheStats stats) {
     return CacheStats(
       totalEntries: stats.totalEntries,
@@ -633,6 +753,15 @@ class PigeonCacheBackend implements CacheBackend {
     );
   }
 
+  /// 将传输层平台能力描述转换为公开的 [CachePlatformCapabilities]。
+  ///
+  /// Converts [WireCachePlatformCapabilities] to a public [CachePlatformCapabilities].
+  ///
+  /// 参数 / Parameters:
+  /// - [capabilities]: 传输层平台能力对象 / Wire platform capabilities payload.
+  ///
+  /// 返回 / Returns:
+  /// 公开平台能力对象 [CachePlatformCapabilities] / Public [CachePlatformCapabilities].
   static CachePlatformCapabilities _fromWireCapabilities(
     WireCachePlatformCapabilities capabilities,
   ) {

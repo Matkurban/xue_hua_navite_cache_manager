@@ -536,4 +536,407 @@ void main() {
       await cache.clearAll(includePinned: true);
     },
   );
+
+  testWidgets(
+    'v1.4.0 Loopback Range edge cases: 1-RTT small file, 503 retry, forceRefresh resume, 304/416 & pause/cancel no stale fallback',
+    (WidgetTester tester) async {
+      final cache = XueHuaNaviteCacheManager.instance;
+      final caps = await cache.getCapabilities();
+      if (!caps.supportsFileSystemPaths) return;
+
+      await cache.configure(
+        const CacheManagerConfig(
+          maxDiskCacheBytes: 100 * 1024 * 1024,
+          maxEntries: 5000,
+          defaultTtlSeconds: 3600,
+          cacheSubdirectory: 'xue_hua_e2e_chunked_v14_edges',
+          enableChunkedDownload: true,
+          chunkDownloadThreads: 3,
+          minChunkedDownloadBytes: 128 * 1024,
+          chunkSizeBytes: 128 * 1024,
+          enableResumableDownload: true,
+          maxChunkRetries: 3,
+          chunkRetryDelayMs: 50,
+          maxTotalDownloadConnections: 8,
+        ),
+      );
+      await cache.clearAll(includePinned: true);
+      await cache.clearIncompleteDownloads();
+
+      final Uint8List small32k = Uint8List(32 * 1024);
+      for (int i = 0; i < small32k.length; i++) {
+        small32k[i] = (i * 13 + 5) & 0xFF;
+      }
+      final String shaSmall32k = CacheHashUtils.sha256Hex(small32k);
+
+      final Uint8List retry512k = Uint8List(512 * 1024);
+      for (int i = 0; i < retry512k.length; i++) {
+        retry512k[i] = (i * 29 + 3) & 0xFF;
+      }
+      final String shaRetry512k = CacheHashUtils.sha256Hex(retry512k);
+
+      final Uint8List forceOld512k = Uint8List(512 * 1024);
+      final Uint8List forceNew512k = Uint8List(512 * 1024);
+      for (int i = 0; i < forceNew512k.length; i++) {
+        forceOld512k[i] = (i * 11 + 1) & 0xFF;
+        forceNew512k[i] = (i * 47 + 7) & 0xFF;
+      }
+      final String shaForceNew = CacheHashUtils.sha256Hex(forceNew512k);
+
+      final Uint8List revalPayload = Uint8List.fromList(
+        'v1.4.0-304-revalidation-payload'.codeUnits,
+      );
+      final Uint8List range416Payload = Uint8List(64 * 1024);
+      for (int i = 0; i < range416Payload.length; i++) {
+        range416Payload[i] = (i * 19 + 2) & 0xFF;
+      }
+      final String sha416 = CacheHashUtils.sha256Hex(range416Payload);
+
+      int smallGetCount = 0;
+      int smallHeadCount = 0;
+      int secondChunk503Failures = 0;
+      bool serveForceNew = false;
+      bool throttleForceRefresh = false;
+      bool throttleStaleTest = false;
+
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      server.listen((HttpRequest req) async {
+        final String path = req.uri.path;
+
+        // Scenario 1: Small file (< minChunkedDownloadBytes)
+        if (path == '/small-32k.bin') {
+          if (req.method == 'HEAD') {
+            smallHeadCount++;
+            req.response.statusCode = HttpStatus.ok;
+            req.response.headers.contentLength = small32k.length;
+            await req.response.close();
+            return;
+          }
+          smallGetCount++;
+          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
+            req.response.statusCode = HttpStatus.partialContent;
+            req.response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes 0-${small32k.length - 1}/${small32k.length}',
+            );
+            req.response.headers.contentLength = small32k.length;
+            req.response.add(small32k);
+            await req.response.close();
+            return;
+          }
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.contentLength = small32k.length;
+          req.response.add(small32k);
+          await req.response.close();
+          return;
+        }
+
+        // Scenario 2: Transient 503 on second chunk (start > 0) for first 2 attempts
+        if (path == '/retry-503.bin') {
+          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
+            final List<String> parts = rangeHeader.substring(6).split('-');
+            final int start = int.parse(parts[0]);
+            final int end = parts[1].isEmpty
+                ? retry512k.length - 1
+                : int.parse(parts[1]).clamp(0, retry512k.length - 1);
+            if (start > 0 && secondChunk503Failures < 2) {
+              secondChunk503Failures++;
+              req.response.statusCode = HttpStatus.serviceUnavailable;
+              await req.response.close();
+              return;
+            }
+            final Uint8List slice = Uint8List.sublistView(
+              retry512k,
+              start,
+              end + 1,
+            );
+            req.response.statusCode = HttpStatus.partialContent;
+            req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+            req.response.headers.set(HttpHeaders.etagHeader, '"etag-retry"');
+            req.response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes $start-$end/${retry512k.length}',
+            );
+            req.response.headers.contentLength = slice.length;
+            req.response.add(slice);
+            await req.response.close();
+            return;
+          }
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.contentLength = retry512k.length;
+          req.response.add(retry512k);
+          await req.response.close();
+          return;
+        }
+
+        // Scenario 3: forceRefresh pause + resumeDownload
+        if (path == '/force-refresh.bin') {
+          final Uint8List active = serveForceNew ? forceNew512k : forceOld512k;
+          final String etag = serveForceNew ? '"etag-force-new"' : '"etag-force-old"';
+          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
+            final List<String> parts = rangeHeader.substring(6).split('-');
+            final int start = int.parse(parts[0]);
+            final int end = parts[1].isEmpty
+                ? active.length - 1
+                : int.parse(parts[1]).clamp(0, active.length - 1);
+            final Uint8List slice = Uint8List.sublistView(active, start, end + 1);
+            req.response.statusCode = HttpStatus.partialContent;
+            req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+            req.response.headers.set(HttpHeaders.etagHeader, etag);
+            req.response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes $start-$end/${active.length}',
+            );
+            req.response.headers.contentLength = slice.length;
+            if (throttleForceRefresh) {
+              const int step = 16 * 1024;
+              for (int off = 0; off < slice.length; off += step) {
+                final int endOff = (off + step).clamp(0, slice.length);
+                req.response.add(Uint8List.sublistView(slice, off, endOff));
+                await req.response.flush();
+                await Future<void>.delayed(const Duration(milliseconds: 60));
+              }
+            } else {
+              req.response.add(slice);
+            }
+            await req.response.close();
+            return;
+          }
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.set(HttpHeaders.etagHeader, etag);
+          req.response.headers.contentLength = active.length;
+          req.response.add(active);
+          await req.response.close();
+          return;
+        }
+
+        // Scenario 4a: 304 Not Modified
+        if (path == '/reval-304.txt') {
+          final String? inm = req.headers.value(HttpHeaders.ifNoneMatchHeader);
+          if (inm == '"etag-304"') {
+            req.response.statusCode = HttpStatus.notModified;
+            req.response.headers.set(HttpHeaders.etagHeader, '"etag-304"');
+            await req.response.close();
+            return;
+          }
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.set(HttpHeaders.etagHeader, '"etag-304"');
+          req.response.headers.contentLength = revalPayload.length;
+          req.response.add(revalPayload);
+          await req.response.close();
+          return;
+        }
+
+        // Scenario 4b: Non-zero 416 fallback to plain 200 GET
+        if (path == '/range-416-fallback.bin') {
+          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          if (rangeHeader != null) {
+            req.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+            req.response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes */${range416Payload.length}',
+            );
+            await req.response.close();
+            return;
+          }
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.contentLength = range416Payload.length;
+          req.response.add(range416Payload);
+          await req.response.close();
+          return;
+        }
+
+        // Scenario 4c: PAUSED / CANCELED must NOT fall back to stale cache
+        if (path == '/stale-no-fallback.bin') {
+          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
+            final List<String> parts = rangeHeader.substring(6).split('-');
+            final int start = int.parse(parts[0]);
+            final int end = parts[1].isEmpty
+                ? forceOld512k.length - 1
+                : int.parse(parts[1]).clamp(0, forceOld512k.length - 1);
+            final Uint8List slice = Uint8List.sublistView(
+              forceOld512k,
+              start,
+              end + 1,
+            );
+            req.response.statusCode = HttpStatus.partialContent;
+            req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+            req.response.headers.set(HttpHeaders.etagHeader, '"etag-stale"');
+            req.response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes $start-$end/${forceOld512k.length}',
+            );
+            req.response.headers.contentLength = slice.length;
+            if (throttleStaleTest) {
+              const int step = 16 * 1024;
+              for (int off = 0; off < slice.length; off += step) {
+                final int endOff = (off + step).clamp(0, slice.length);
+                req.response.add(Uint8List.sublistView(slice, off, endOff));
+                await req.response.flush();
+                await Future<void>.delayed(const Duration(milliseconds: 60));
+              }
+            } else {
+              req.response.add(slice);
+            }
+            await req.response.close();
+            return;
+          }
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.contentLength = forceOld512k.length;
+          req.response.add(forceOld512k);
+          await req.response.close();
+          return;
+        }
+
+        req.response.statusCode = HttpStatus.notFound;
+        await req.response.close();
+      });
+
+      final String base = 'http://127.0.0.1:${server.port}';
+
+      // 1. Small file (< minChunkedDownloadBytes): 1 GET, 0 HEAD, usedChunkedDownload == false
+      final CacheFetchResult smallRes = await cache.downloadFile(
+        CacheRequest(
+          url: '$base/small-32k.bin',
+          tag: 'v14_edge_small',
+          checksumAlgorithm: CacheChecksumAlgorithm.sha256,
+          expectedChecksum: shaSmall32k,
+        ),
+      );
+      expect(smallRes.usedChunkedDownload, isFalse);
+      expect(smallRes.entry.sizeBytes, small32k.length);
+      expect(smallRes.entry.checksum, shaSmall32k);
+      expect(smallGetCount, 1);
+      expect(smallHeadCount, 0);
+
+      // 2. Single chunk transient 503 auto backoff retry
+      final CacheFetchResult retryRes = await cache.downloadFile(
+        CacheRequest(
+          url: '$base/retry-503.bin',
+          tag: 'v14_edge_retry',
+          checksumAlgorithm: CacheChecksumAlgorithm.sha256,
+          expectedChecksum: shaRetry512k,
+        ),
+      );
+      expect(retryRes.usedChunkedDownload, isTrue);
+      expect(retryRes.entry.sizeBytes, retry512k.length);
+      expect(retryRes.entry.checksum, shaRetry512k);
+      expect(secondChunk503Failures, 2);
+
+      // 3. forceRefresh: true pause -> verify checkpoint -> resumeDownload
+      final String forceUrl = '$base/force-refresh.bin';
+      await cache.downloadFile(CacheRequest(url: forceUrl, tag: 'v14_force'));
+      serveForceNew = true;
+      throttleForceRefresh = true;
+      final Future<CacheFetchResult> forcePausedFuture = cache.downloadFile(
+        CacheRequest(
+          url: forceUrl,
+          tag: 'v14_force',
+          forceRefresh: true,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(await cache.pauseDownload(forceUrl), isTrue);
+      try {
+        await forcePausedFuture;
+      } catch (_) {}
+
+      final List<CacheIncompleteDownload> forcePartials =
+          await cache.listIncompleteDownloads();
+      expect(forcePartials.any((e) => e.url == forceUrl), isTrue);
+
+      throttleForceRefresh = false;
+      final CacheFetchResult forceResumed = await cache.resumeDownload(
+        CacheRequest(
+          url: forceUrl,
+          tag: 'v14_force',
+          forceRefresh: true,
+          checksumAlgorithm: CacheChecksumAlgorithm.sha256,
+          expectedChecksum: shaForceNew,
+        ),
+      );
+      expect(forceResumed.resumedFromPartial, isTrue);
+      expect(forceResumed.entry.checksum, shaForceNew);
+
+      // 4a. 304 Not Modified after short TTL expiry
+      final String revalUrl = '$base/reval-304.txt';
+      await cache.downloadFile(
+        CacheRequest(url: revalUrl, tag: 'v14_304', ttlSeconds: 1),
+      );
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final CacheFetchResult revalRes = await cache.downloadFile(
+        CacheRequest(url: revalUrl, tag: 'v14_304'),
+      );
+      expect(revalRes.source, CacheResultSource.revalidated);
+      expect(await cache.readCacheBytes(revalUrl), equals(revalPayload));
+
+      // 4b. Non-zero 416 fallback to plain 200 GET
+      final CacheFetchResult fallback416Res = await cache.downloadFile(
+        CacheRequest(
+          url: '$base/range-416-fallback.bin',
+          tag: 'v14_416',
+          checksumAlgorithm: CacheChecksumAlgorithm.sha256,
+          expectedChecksum: sha416,
+        ),
+      );
+      expect(fallback416Res.entry.sizeBytes, range416Payload.length);
+      expect(fallback416Res.entry.checksum, sha416);
+
+      // 4c. PAUSED / CANCELED must NOT fall back to expired cache
+      final String staleUrl = '$base/stale-no-fallback.bin';
+      await cache.downloadFile(
+        CacheRequest(url: staleUrl, tag: 'v14_stale', ttlSeconds: 1),
+      );
+      await Future<void>.delayed(const Duration(seconds: 2));
+
+      throttleStaleTest = true;
+      bool pauseThrew = false;
+      final Future<CacheFetchResult> stalePauseFuture = cache.downloadFile(
+        CacheRequest(
+          url: staleUrl,
+          tag: 'v14_stale',
+          fallbackToCacheOnError: true,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await cache.pauseDownload(staleUrl);
+      try {
+        await stalePauseFuture;
+      } catch (_) {
+        pauseThrew = true;
+      }
+      expect(pauseThrew, isTrue);
+
+      bool cancelThrew = false;
+      final Future<CacheFetchResult> staleCancelFuture = cache.downloadFile(
+        CacheRequest(
+          url: staleUrl,
+          tag: 'v14_stale',
+          fallbackToCacheOnError: true,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await cache.cancelDownload(staleUrl, deletePartial: true);
+      try {
+        await staleCancelFuture;
+      } catch (_) {
+        cancelThrew = true;
+      }
+      expect(cancelThrew, isTrue);
+      final List<CacheIncompleteDownload> afterCancel =
+          await cache.listIncompleteDownloads();
+      expect(afterCancel.any((e) => e.url == staleUrl), isFalse);
+
+      await server.close(force: true);
+      await cache.clearIncompleteDownloads();
+      await cache.clearAll(includePinned: true);
+    },
+  );
 }

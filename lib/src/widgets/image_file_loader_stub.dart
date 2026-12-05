@@ -6,6 +6,15 @@ import 'package:flutter/painting.dart';
 /// Web 平台不支持从本地文件系统路径直接加载图像时的占位桩函数。
 ///
 /// Platform-incompatible stub for loading image bytes from a local filesystem path on Web.
+///
+/// 参数 / Parameters:
+/// - [filePath]: 本地文件绝对路径 / Absolute local file path.
+/// - [decode]: Flutter 图像解码回调 / Flutter image decoder callback.
+/// - [maxWidth]: 可选目标最大宽度（像素）/ Optional target maximum width in pixels.
+/// - [maxHeight]: 可选目标最大高度（像素）/ Optional target maximum height in pixels.
+///
+/// 返回 / Returns:
+/// 在 Web 平台上始终抛出 [UnsupportedError] / Always throws [UnsupportedError] on Web.
 Future<ui.Codec> loadFileImageCodec(
   String filePath,
   ImageDecoderCallback decode, {

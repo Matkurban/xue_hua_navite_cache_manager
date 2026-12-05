@@ -193,13 +193,14 @@ internal class ChunkedDownloadEngine(
         if (!request.forceRefresh) {
             val cached = storage.tryFreshHit(key, request.tag, request.pinned, System.currentTimeMillis())
             if (cached != null) {
+                val hitEntry = cached.entry
                 progressEmitter.emit(
                     key = key,
                     url = url,
                     state = WireCacheTransferState.CACHE_HIT,
-                    bytesReceived = cached.entry.sizeBytes,
-                    totalBytes = cached.entry.sizeBytes,
-                    filePath = cached.entry.filePath,
+                    bytesReceived = hitEntry?.sizeBytes ?: 0L,
+                    totalBytes = hitEntry?.sizeBytes ?: 0L,
+                    filePath = hitEntry?.filePath,
                     errorMessage = null,
                     speedBytesPerSecond = 0L,
                     activeThreads = 0L,
@@ -338,13 +339,14 @@ internal class ChunkedDownloadEngine(
             startMs = startMs,
         )
         if (freshHit != null) {
+            val hitEntry = freshHit.entry
             progressEmitter.emit(
                 key = key,
                 url = url,
                 state = WireCacheTransferState.CACHE_HIT,
-                bytesReceived = freshHit.entry.sizeBytes,
-                totalBytes = freshHit.entry.sizeBytes,
-                filePath = freshHit.entry.filePath,
+                bytesReceived = hitEntry?.sizeBytes ?: 0L,
+                totalBytes = hitEntry?.sizeBytes ?: 0L,
+                filePath = hitEntry?.filePath,
                 errorMessage = null,
                 speedBytesPerSecond = 0L,
                 activeThreads = 0L,

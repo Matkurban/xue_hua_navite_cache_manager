@@ -43,7 +43,7 @@ class XueHuaNaviteCacheManagerPlugin :
     private var progressScope: CoroutineScope =
         CoroutineScope(SupervisorJob() + progressExecutor.asCoroutineDispatcher())
 
-    private lateinit var downloadEngine: ChunkedDownloadEngine
+    private var activeKeyChecker: ((String) -> Boolean)? = null
 
     private val storage: CacheStorageIndex = CacheStorageIndex(
         config = config,
@@ -51,46 +51,46 @@ class XueHuaNaviteCacheManagerPlugin :
             if (::applicationContext.isInitialized) applicationContext.cacheDir else null
         },
         isKeyActive = { key ->
-            ::downloadEngine.isInitialized && downloadEngine.isKeyActive(key)
+            activeKeyChecker?.invoke(key) == true
         },
     )
 
-    init {
-        downloadEngine = ChunkedDownloadEngine(
-            config = config,
-            storage = storage,
-            progressEmitter = ProgressEmitter {
-                    key,
-                    url,
-                    state,
-                    bytesReceived,
-                    totalBytes,
-                    filePath,
-                    errorMessage,
-                    speedBytesPerSecond,
-                    activeThreads,
-                    completedChunks,
-                    totalChunks,
-                    isChunked,
-                    isResumed,
-                ->
-                emitProgress(
-                    key = key,
-                    url = url,
-                    state = state,
-                    bytesReceived = bytesReceived,
-                    totalBytes = totalBytes,
-                    filePath = filePath,
-                    errorMessage = errorMessage,
-                    speedBytesPerSecond = speedBytesPerSecond,
-                    activeThreads = activeThreads,
-                    completedChunks = completedChunks,
-                    totalChunks = totalChunks,
-                    isChunked = isChunked,
-                    isResumed = isResumed,
-                )
-            },
-        )
+    private val downloadEngine: ChunkedDownloadEngine = ChunkedDownloadEngine(
+        config = config,
+        storage = storage,
+        progressEmitter = ProgressEmitter {
+                key,
+                url,
+                state,
+                bytesReceived,
+                totalBytes,
+                filePath,
+                errorMessage,
+                speedBytesPerSecond,
+                activeThreads,
+                completedChunks,
+                totalChunks,
+                isChunked,
+                isResumed,
+            ->
+            emitProgress(
+                key = key,
+                url = url,
+                state = state,
+                bytesReceived = bytesReceived,
+                totalBytes = totalBytes,
+                filePath = filePath,
+                errorMessage = errorMessage,
+                speedBytesPerSecond = speedBytesPerSecond,
+                activeThreads = activeThreads,
+                completedChunks = completedChunks,
+                totalChunks = totalChunks,
+                isChunked = isChunked,
+                isResumed = isResumed,
+            )
+        },
+    ).also { engine ->
+        activeKeyChecker = engine::isKeyActive
     }
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
@@ -190,7 +190,7 @@ class XueHuaNaviteCacheManagerPlugin :
             val out = mutableListOf<WireCacheEntry>()
             for (future in futures) {
                 try {
-                    out.add(future.awaitResult().entry)
+                    future.awaitResult().entry?.let { out.add(it) }
                 } catch (_: Throwable) {
                 }
             }

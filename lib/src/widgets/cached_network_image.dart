@@ -345,6 +345,15 @@ class CachedNetworkImage extends StatelessWidget {
     errorListener: errorListener,
   );
 
+  /// 从 `Image` 构建结果中提取底层的 [RawImage] 节点（兼容 `Semantics` 包装）。
+  ///
+  /// Extracts the underlying [RawImage] from an `Image` subtree (unwrapping `Semantics` if present).
+  ///
+  /// 参数 / Parameters:
+  /// - [widget]: 待提取的组件节点 / Widget subtree produced by `Image`.
+  ///
+  /// 返回 / Returns:
+  /// 找到的 [RawImage]，否则返回 `null` / Extracted [RawImage], or `null` if absent.
   static RawImage? _extractRawImage(Widget widget) {
     if (widget is RawImage) {
       return widget;
@@ -355,6 +364,15 @@ class CachedNetworkImage extends StatelessWidget {
     return null;
   }
 
+  /// 按无障碍配置为子组件按需包裹 [Semantics] 节点。
+  ///
+  /// Wraps [child] with [Semantics] unless [excludeFromSemantics] is `true`.
+  ///
+  /// 参数 / Parameters:
+  /// - [child]: 待包裹的子组件 / Child widget to annotate.
+  ///
+  /// 返回 / Returns:
+  /// 包裹后的组件或原始子组件 / Semantics-wrapped widget or original [child].
   Widget _wrapWithSemanticsIfNeeded(Widget child) {
     if (excludeFromSemantics) {
       return child;
@@ -367,6 +385,17 @@ class CachedNetworkImage extends StatelessWidget {
     );
   }
 
+  /// 为自定义 [imageBuilder] 返回的组件补充合理布局约束，避免在无界父容器中尺寸坍缩。
+  ///
+  /// Applies explicit or natural-aspect-ratio constraints around [built] so custom
+  /// [imageBuilder] widgets do not collapse inside unbounded parents.
+  ///
+  /// 参数 / Parameters:
+  /// - [built]: [imageBuilder] 返回的自定义组件 / Widget returned by [imageBuilder].
+  /// - [rawImage]: 可选已解码的 [RawImage]，用于读取图像固有宽高 / Optional decoded [RawImage] used for natural dimensions.
+  ///
+  /// 返回 / Returns:
+  /// 应用约束后的组件 / Constrained widget ready for layout.
   Widget _wrapImageBuilderResult(Widget built, RawImage? rawImage) {
     final ui.Image? decoded = rawImage?.image;
     final double imgScale = (rawImage?.scale != null && rawImage!.scale > 0)
@@ -431,6 +460,17 @@ class CachedNetworkImage extends StatelessWidget {
     return result;
   }
 
+  /// 构建使用硬件加速单次圆角直绘的 [_RoundedRawImage] 组件。
+  ///
+  /// Builds the hardware-accelerated single-pass [_RoundedRawImage] widget.
+  ///
+  /// 参数 / Parameters:
+  /// - [context]: 构建上下文 / Build context.
+  /// - [rawImage]: 已解码的 [RawImage] 源节点 / Decoded [RawImage] source.
+  /// - [opacity]: 当前绘制不透明度（0.0..1.0）/ Current paint opacity (`0.0..1.0`).
+  ///
+  /// 返回 / Returns:
+  /// 带无障碍语义包裹的圆角图像组件 / Semantics-wrapped rounded image widget.
   Widget _buildRoundedRawImage(
     BuildContext context,
     RawImage rawImage, {
@@ -693,6 +733,10 @@ class _RoundedRawImage extends LeafRenderObjectWidget {
   /// 将组件属性同步更新至现有 [_RenderRoundedImage]。
   ///
   /// Updates the existing [_RenderRoundedImage] with the latest widget fields.
+  ///
+  /// 参数 / Parameters:
+  /// - [context]: 构建上下文 / Build context.
+  /// - [renderObject]: 待更新的圆角图像渲染对象 / Existing [_RenderRoundedImage] to update.
   @override
   void updateRenderObject(
     BuildContext context,
@@ -887,6 +931,9 @@ class _RenderRoundedImage extends RenderBox {
   ui.ImageShader? _cachedShader;
   Rect? _cachedShaderRect;
 
+  /// 释放并置空缓存的 GPU `ui.ImageShader` 与对应矩形区域。
+  ///
+  /// Disposes and clears the cached GPU `ui.ImageShader` and its target rect.
   void _invalidateShader() {
     _cachedShader?.dispose();
     _cachedShader = null;
@@ -902,6 +949,15 @@ class _RenderRoundedImage extends RenderBox {
     super.dispose();
   }
 
+  /// 根据父级约束与图像固有比例计算目标渲染尺寸。
+  ///
+  /// Computes the target render size from [constraints] while preserving the image aspect ratio.
+  ///
+  /// 参数 / Parameters:
+  /// - [constraints]: 父级传入的布局约束 / Incoming box constraints.
+  ///
+  /// 返回 / Returns:
+  /// 约束后的目标尺寸 / Constrained layout [Size].
   Size _sizeForConstraints(BoxConstraints constraints) {
     constraints = BoxConstraints.tightFor(
       width: _width,
@@ -921,6 +977,12 @@ class _RenderRoundedImage extends RenderBox {
   }
 
   /// 计算最小固有宽度 / Computes minimum intrinsic width.
+  ///
+  /// 参数 / Parameters:
+  /// - [height]: 约束高度 / Constraining height.
+  ///
+  /// 返回 / Returns:
+  /// 最小固有宽度（逻辑像素）/ Minimum intrinsic width in logical pixels.
   @override
   double computeMinIntrinsicWidth(double height) {
     assert(height >= 0.0);
@@ -932,6 +994,12 @@ class _RenderRoundedImage extends RenderBox {
   }
 
   /// 计算最大固有宽度 / Computes maximum intrinsic width.
+  ///
+  /// 参数 / Parameters:
+  /// - [height]: 约束高度 / Constraining height.
+  ///
+  /// 返回 / Returns:
+  /// 最大固有宽度（逻辑像素）/ Maximum intrinsic width in logical pixels.
   @override
   double computeMaxIntrinsicWidth(double height) {
     assert(height >= 0.0);
@@ -940,6 +1008,12 @@ class _RenderRoundedImage extends RenderBox {
   }
 
   /// 计算最小固有高度 / Computes minimum intrinsic height.
+  ///
+  /// 参数 / Parameters:
+  /// - [width]: 约束宽度 / Constraining width.
+  ///
+  /// 返回 / Returns:
+  /// 最小固有高度（逻辑像素）/ Minimum intrinsic height in logical pixels.
   @override
   double computeMinIntrinsicHeight(double width) {
     assert(width >= 0.0);
@@ -951,6 +1025,12 @@ class _RenderRoundedImage extends RenderBox {
   }
 
   /// 计算最大固有高度 / Computes maximum intrinsic height.
+  ///
+  /// 参数 / Parameters:
+  /// - [width]: 约束宽度 / Constraining width.
+  ///
+  /// 返回 / Returns:
+  /// 最大固有高度（逻辑像素）/ Maximum intrinsic height in logical pixels.
   @override
   double computeMaxIntrinsicHeight(double width) {
     assert(width >= 0.0);
@@ -959,6 +1039,12 @@ class _RenderRoundedImage extends RenderBox {
   }
 
   /// 始终命中自身区域 / Always accepts hit tests within bounds.
+  ///
+  /// 参数 / Parameters:
+  /// - [position]: 本地坐标点 / Local hit-test offset.
+  ///
+  /// 返回 / Returns:
+  /// 始终返回 `true` / Always returns `true`.
   @override
   bool hitTestSelf(Offset position) => true;
 
@@ -978,6 +1064,10 @@ class _RenderRoundedImage extends RenderBox {
   ///
   /// Paints the rounded image onto [context]'s canvas using a single-pass
   /// `ui.ImageShader` fast path when bounds are fully covered.
+  ///
+  /// 参数 / Parameters:
+  /// - [context]: 绘制上下文 / Painting context providing the target canvas.
+  /// - [offset]: 绘制起始偏移 / Painting origin offset.
   @override
   void paint(PaintingContext context, Offset offset) {
     final ui.Image? img = _image;

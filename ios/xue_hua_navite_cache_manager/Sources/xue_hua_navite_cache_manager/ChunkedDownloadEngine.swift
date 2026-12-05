@@ -325,14 +325,14 @@ internal final class ChunkedDownloadEngine:
       pinned: request.pinned,
       startMs: startMs
     )
-    if let hit = lookup.hit {
+    if let hit = lookup.hit, let hitEntry = hit.entry {
       emitProgress(
         key,
         urlString,
         .cacheHit,
-        hit.entry.sizeBytes,
-        hit.entry.sizeBytes,
-        hit.entry.filePath,
+        hitEntry.sizeBytes,
+        hitEntry.sizeBytes,
+        hitEntry.filePath,
         nil,
         0,
         0,
@@ -676,17 +676,21 @@ internal final class ChunkedDownloadEngine:
         cont?.resume(returning: error)
       }
 
+      private func registerContinuation(_ cont: CheckedContinuation<Error?, Never>) {
+        lock.lock()
+        if completed {
+          let err = self.error
+          lock.unlock()
+          cont.resume(returning: err)
+        } else {
+          continuation = cont
+          lock.unlock()
+        }
+      }
+
       func wait() async -> Error? {
         return await withCheckedContinuation { cont in
-          lock.lock()
-          if completed {
-            let err = self.error
-            lock.unlock()
-            cont.resume(returning: err)
-          } else {
-            continuation = cont
-            lock.unlock()
-          }
+          registerContinuation(cont)
         }
       }
     }
@@ -1008,19 +1012,97 @@ internal final class ChunkedDownloadEngine:
     }
 
     final class CoordinatorState: @unchecked Sendable {
-      let lock = NSLock()
-      var pendingQueue: [ChunkMeta]
-      var activeWorkerCount: Int
-      var peakWorkerCount: Int
-      var fatalError: Error?
-      var mutationDetected: Bool = false
-      var lastProgressMs: Int64 = 0
-      var lastMetaFlushMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+      private let lock = NSLock()
+      private var pendingQueue: [ChunkMeta]
+      private var activeWorkerCount: Int
+      private var peakWorkerCount: Int
+      private var fatalError: Error?
+      private var mutationDetected: Bool = false
+      private var lastProgressMs: Int64 = 0
+      private var lastMetaFlushMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
 
       init(pending: [ChunkMeta], initialActive: Int) {
         self.pendingQueue = pending
         self.activeWorkerCount = initialActive
         self.peakWorkerCount = max(1, initialActive)
+      }
+
+      func shouldEmitProgress(now: Int64, force: Bool) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        if !force && now - lastProgressMs < 50 {
+          return nil
+        }
+        lastProgressMs = now
+        return activeWorkerCount
+      }
+
+      func shouldFlushMeta(now: Int64, force: Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if !force && now - lastMetaFlushMs < 250 {
+          return false
+        }
+        lastMetaFlushMs = now
+        return true
+      }
+
+      func isAborted() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return fatalError != nil || mutationDetected
+      }
+
+      func markMutated() {
+        lock.lock()
+        mutationDetected = true
+        lock.unlock()
+      }
+
+      func setFatalErrorIfNil(_ error: Error) {
+        lock.lock()
+        if fatalError == nil {
+          fatalError = error
+        }
+        lock.unlock()
+      }
+
+      func popNextChunkAndTrackActive() -> ChunkMeta? {
+        lock.lock()
+        defer { lock.unlock() }
+        if fatalError != nil || mutationDetected || pendingQueue.isEmpty {
+          return nil
+        }
+        let nextChunk = pendingQueue.removeFirst()
+        activeWorkerCount += 1
+        if activeWorkerCount > peakWorkerCount {
+          peakWorkerCount = activeWorkerCount
+        }
+        return nextChunk
+      }
+
+      func decrementActiveWorker() {
+        lock.lock()
+        activeWorkerCount = max(0, activeWorkerCount - 1)
+        lock.unlock()
+      }
+
+      func isMutationDetected() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return mutationDetected
+      }
+
+      func getFatalError() -> Error? {
+        lock.lock()
+        defer { lock.unlock() }
+        return fatalError
+      }
+
+      func getPeakWorkerCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return peakWorkerCount
       }
     }
 
@@ -1036,15 +1118,10 @@ internal final class ChunkedDownloadEngine:
     let totalChunks = meta.chunks.count
 
     func emitChunkProgress(force: Bool = false) {
-      coord.lock.lock()
       let now = Int64(Date().timeIntervalSince1970 * 1000)
-      if !force && now - coord.lastProgressMs < 50 {
-        coord.lock.unlock()
+      guard let active = coord.shouldEmitProgress(now: now, force: force) else {
         return
       }
-      coord.lastProgressMs = now
-      let active = coord.activeWorkerCount
-      coord.lock.unlock()
 
       let received = meta.downloadedBytes
       let completed = meta.completedChunks
@@ -1066,14 +1143,10 @@ internal final class ChunkedDownloadEngine:
     }
 
     func flushMeta(force: Bool = false) {
-      coord.lock.lock()
       let now = Int64(Date().timeIntervalSince1970 * 1000)
-      if !force && now - coord.lastMetaFlushMs < 250 {
-        coord.lock.unlock()
+      guard coord.shouldFlushMeta(now: now, force: force) else {
         return
       }
-      coord.lastMetaFlushMs = now
-      coord.lock.unlock()
 
       let pTtl = config.snapshot().incompleteDownloadTtlSeconds
       meta.updateTimestamps(updatedAtMs: now, expiresAtMs: now + pTtl * 1000)
@@ -1088,10 +1161,7 @@ internal final class ChunkedDownloadEngine:
       var attempt = 0
       while !chunk.isComplete {
         if isFlightStopped(params.key).stopped { return }
-        coord.lock.lock()
-        let alreadyFailed = coord.fatalError != nil || coord.mutationDetected
-        coord.lock.unlock()
-        if alreadyFailed { return }
+        if coord.isAborted() { return }
 
         let rangeStart = chunk.start + chunk.getDownloaded()
         var extra: [String: String] = [
@@ -1190,9 +1260,7 @@ internal final class ChunkedDownloadEngine:
         }
 
         if attemptResult.mutated {
-          coord.lock.lock()
-          coord.mutationDetected = true
-          coord.lock.unlock()
+          coord.markMutated()
           cancelAllActiveTasks(forKey: params.key)
           return
         }
@@ -1216,15 +1284,13 @@ internal final class ChunkedDownloadEngine:
           continue
         }
 
-        coord.lock.lock()
-        if coord.fatalError == nil {
-          coord.fatalError = attemptResult.error ?? PigeonError(
+        coord.setFatalErrorIfNil(
+          attemptResult.error ?? PigeonError(
             code: "HTTP_ERROR",
             message: "Chunk \(chunk.index) failed with HTTP \(attemptResult.statusCode)",
             details: "\(attemptResult.statusCode)"
           )
-        }
-        coord.lock.unlock()
+        )
         cancelAllActiveTasks(forKey: params.key)
         return
       }
@@ -1233,23 +1299,13 @@ internal final class ChunkedDownloadEngine:
     func runWorkerLoop() async {
       while true {
         if isFlightStopped(params.key).stopped { return }
-        coord.lock.lock()
-        if coord.fatalError != nil || coord.mutationDetected || coord.pendingQueue.isEmpty {
-          coord.lock.unlock()
+        guard let nextChunk = coord.popNextChunkAndTrackActive() else {
           return
         }
-        let nextChunk = coord.pendingQueue.removeFirst()
-        coord.activeWorkerCount += 1
-        if coord.activeWorkerCount > coord.peakWorkerCount {
-          coord.peakWorkerCount = coord.activeWorkerCount
-        }
-        coord.lock.unlock()
 
         await downloadChunkAsync(nextChunk)
 
-        coord.lock.lock()
-        coord.activeWorkerCount = max(0, coord.activeWorkerCount - 1)
-        coord.lock.unlock()
+        coord.decrementActiveWorker()
       }
     }
 
@@ -1274,17 +1330,13 @@ internal final class ChunkedDownloadEngine:
           if !chunk0.isComplete && !self.isFlightStopped(params.key).stopped {
             let isDiskWriteErr = (c0Err as NSError?)?.domain == "DISK_WRITE_ERROR"
             if isDiskWriteErr, let c0Err {
-              coord.lock.lock()
-              if coord.fatalError == nil { coord.fatalError = c0Err }
-              coord.lock.unlock()
+              coord.setFatalErrorIfNil(c0Err)
               self.cancelAllActiveTasks(forKey: params.key)
             } else {
               await downloadChunkAsync(chunk0)
             }
           }
-          coord.lock.lock()
-          coord.activeWorkerCount = max(0, coord.activeWorkerCount - 1)
-          coord.lock.unlock()
+          coord.decrementActiveWorker()
           flushMeta(force: true)
           emitChunkProgress(force: false)
           await runWorkerLoop()
@@ -1304,7 +1356,7 @@ internal final class ChunkedDownloadEngine:
       return
     }
 
-    if coord.mutationDetected {
+    if coord.isMutationDetected() {
       storage.deletePartialFiles(forKey: params.key)
       if hasRestartedAfterMutation {
         handleDownloadFailure(
@@ -1326,7 +1378,7 @@ internal final class ChunkedDownloadEngine:
       return
     }
 
-    if let err = coord.fatalError {
+    if let err = coord.getFatalError() {
       if !params.enableResumable {
         storage.deletePartialFiles(forKey: params.key)
       }
@@ -1357,7 +1409,7 @@ internal final class ChunkedDownloadEngine:
       usedChunked: totalChunks > 1,
       resumedFromPartial: isResumed,
       chunkCount: totalChunks,
-      threadsUsed: max(1, coord.peakWorkerCount)
+      threadsUsed: max(1, coord.getPeakWorkerCount())
     )
     try? FileManager.default.removeItem(at: storage.getPartialMetaURL(forKey: params.key))
     try? FileManager.default.removeItem(

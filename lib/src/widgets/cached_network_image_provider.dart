@@ -188,6 +188,14 @@ class CachedNetworkImageProvider
   /// 异步执行缓存查询、网络下载与原生零拷贝解码流程。
   ///
   /// Asynchronously performs local cache lookup, network download, and native zero-copy decoding.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 图像提供者键 / Resolved [CachedNetworkImageProvider] key.
+  /// - [chunkEvents]: 用于推送下载块进度的流控制器 / Stream controller receiving download chunk progress events.
+  /// - [decode]: Flutter 引擎图像解码回调 / Engine image decoder callback.
+  ///
+  /// 返回 / Returns:
+  /// 解码完成后的 [ui.Codec] 实例 / Decoded [ui.Codec] instance.
   Future<ui.Codec> _loadAsync(
     CachedNetworkImageProvider key,
     StreamController<ImageChunkEvent> chunkEvents,

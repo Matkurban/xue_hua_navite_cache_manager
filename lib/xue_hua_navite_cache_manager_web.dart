@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_web_plugins/flutter_web_plugins.dart';
@@ -9,15 +10,28 @@ import 'package:web/web.dart' as web;
 import 'src/cache_backend.dart';
 import 'src/cache_hash_utils.dart';
 import 'src/cache_models.dart';
+import 'src/web/web_download_control.dart';
+import 'src/web/web_http_utils.dart';
+import 'src/web/web_partial_models.dart';
 
-/// Web implementation of [CacheBackend] backed by the browser
-/// `CacheStorage` API (`window.caches`), debounced `localStorage` metadata index,
-/// `fetch()`, and `Blob` object URLs with O(1) running byte tracking for 10,000+ entries.
+/// 基于浏览器 `CacheStorage` API（`window.caches`）、防抖 `localStorage` 索引、
+/// 并发 `fetch()` Range 分片与 `Blob` 对象 URL 的 Web 端 [CacheBackend] 实现。
+///
+/// Web implementation of [CacheBackend] backed by the browser `CacheStorage` API
+/// (`window.caches`), debounced `localStorage` metadata index, concurrent Range `fetch()`,
+/// persistent partial-bucket checkpoints, and `Blob` object URLs.
 class XueHuaNaviteCacheManagerWeb implements CacheBackend {
-  /// Constructs a [XueHuaNaviteCacheManagerWeb].
+  /// 构造一个 [XueHuaNaviteCacheManagerWeb] 实例。
+  ///
+  /// Constructs a [XueHuaNaviteCacheManagerWeb] instance.
   XueHuaNaviteCacheManagerWeb();
 
+  /// 将 [XueHuaNaviteCacheManagerWeb] 注册为当前活跃的 [CacheBackend] 实现。
+  ///
   /// Registers [XueHuaNaviteCacheManagerWeb] as the active [CacheBackend].
+  ///
+  /// 参数 / Parameters:
+  /// - [registrar]: Flutter Web 插件注册器 / Flutter Web plugin registrar.
   static void registerWith(Registrar registrar) {
     CacheBackend.instance = XueHuaNaviteCacheManagerWeb();
   }
@@ -29,10 +43,17 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   final Map<String, CacheEntry> _index = <String, CacheEntry>{};
   final Map<String, Uint8List> _memoryBlobs = <String, Uint8List>{};
   final Map<String, String> _blobUrls = <String, String>{};
-  final Map<String, web.AbortController> _activeAborts =
-      <String, web.AbortController>{};
+  final Map<String, WebDownloadControl> _activeControls =
+      <String, WebDownloadControl>{};
   final Map<String, Future<CacheFetchResult>> _inFlightRequests =
       <String, Future<CacheFetchResult>>{};
+
+  final Map<String, WebPartialMeta> _partialIndex =
+      <String, WebPartialMeta>{};
+  final Map<String, Map<int, Uint8List>> _partialMemoryChunks =
+      <String, Map<int, Uint8List>>{};
+  final Set<String> _hostsWithoutRangeSupport = <String>{};
+  final WebAsyncSemaphore _connectionSemaphore = WebAsyncSemaphore(12);
 
   bool _initialized = false;
   int _totalCachedBytes = 0;
@@ -42,7 +63,13 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   Timer? _persistDebounceTimer;
 
   String get _storageKey => 'xue_hua_cache_index_${_config.cacheSubdirectory}';
+  String get _partialStorageKey =>
+      'xue_hua_cache_partial_${_config.cacheSubdirectory}';
+  String get _partialBucketName => '${_config.cacheSubdirectory}_partial';
 
+  /// 实时下载进度与生命周期事件广播流。
+  ///
+  /// Broadcast stream of real-time download progress and lifecycle events.
   @override
   Stream<CacheProgressEvent> get progressStream => _progressController.stream;
 
@@ -51,15 +78,17 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     _initialized = true;
     _totalCachedBytes = 0;
     try {
-      final raw = web.window.localStorage.getItem(_storageKey);
+      final String? raw = web.window.localStorage.getItem(_storageKey);
       if (raw != null && raw.isNotEmpty) {
-        final decoded = jsonDecode(raw);
+        final Object? decoded = jsonDecode(raw);
         if (decoded is Map) {
-          final entriesList = decoded['entries'];
+          final Object? entriesList = decoded['entries'];
           if (entriesList is List) {
-            for (final item in entriesList) {
+            for (final Object? item in entriesList) {
               if (item is Map) {
-                final entry = CacheEntry.fromMap(item.cast<Object?, Object?>());
+                final CacheEntry entry = CacheEntry.fromMap(
+                  item.cast<Object?, Object?>(),
+                );
                 _index[entry.key] = entry;
                 _totalCachedBytes += entry.sizeBytes;
               }
@@ -70,13 +99,31 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
           _evictionCount = (decoded['evictionCount'] as num?)?.toInt() ?? 0;
         }
       }
-    } catch (_) {
-      // Ignore localStorage quota or security errors in restricted iframes.
-    }
+    } catch (_) {}
+
+    try {
+      final String? rawPartial =
+          web.window.localStorage.getItem(_partialStorageKey);
+      if (rawPartial != null && rawPartial.isNotEmpty) {
+        final Object? decoded = jsonDecode(rawPartial);
+        if (decoded is Map) {
+          for (final MapEntry<Object?, Object?> entry in decoded.entries) {
+            if (entry.value is Map) {
+              final WebPartialMeta meta = WebPartialMeta.fromMap(
+                (entry.value as Map).cast<Object?, Object?>(),
+              );
+              if (meta.key.isNotEmpty) {
+                _partialIndex[meta.key] = meta;
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    unawaited(_purgeExpiredPartials());
   }
 
-  /// Schedules a debounced index persistence so high-frequency operations across
-  /// 10,000+ entries coalesce into a single background write.
   void _schedulePersistIndex({bool immediate = false}) {
     _persistDebounceTimer?.cancel();
     if (immediate) {
@@ -91,7 +138,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
 
   void _flushIndexToStorage() {
     try {
-      final payload = jsonEncode(<String, Object?>{
+      final String payload = jsonEncode(<String, Object?>{
         'hitCount': _hitCount,
         'missCount': _missCount,
         'evictionCount': _evictionCount,
@@ -101,14 +148,121 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     } catch (_) {}
   }
 
+  void _flushPartialIndexToStorage() {
+    try {
+      final Map<String, Object?> map = <String, Object?>{
+        for (final MapEntry<String, WebPartialMeta> e in _partialIndex.entries)
+          e.key: e.value.toMap(),
+      };
+      web.window.localStorage.setItem(_partialStorageKey, jsonEncode(map));
+    } catch (_) {}
+  }
+
   String _resolveKey(String keyOrUrl, {String? customKey}) {
     if (customKey != null && customKey.trim().isNotEmpty) {
       return customKey.trim();
     }
-    if (_index.containsKey(keyOrUrl)) {
+    if (_index.containsKey(keyOrUrl) ||
+        _partialIndex.containsKey(keyOrUrl) ||
+        _activeControls.containsKey(keyOrUrl)) {
       return keyOrUrl;
     }
     return CacheHashUtils.sha256String(keyOrUrl);
+  }
+
+  String _partialChunkCacheUrl(String key, int index) =>
+      'https://xuehua.cache.partial/$key/chunk_$index';
+
+  Future<void> _putPartialChunkBytes(
+    String key,
+    int index,
+    Uint8List bytes,
+  ) async {
+    _partialMemoryChunks.putIfAbsent(key, () => <int, Uint8List>{})[index] =
+        bytes;
+    try {
+      final web.Cache cache =
+          await web.window.caches.open(_partialBucketName).toDart;
+      final web.Blob blob = web.Blob(
+        <JSAny>[bytes.toJS].toJS,
+        web.BlobPropertyBag(type: 'application/octet-stream'),
+      );
+      final web.Response response = web.Response(
+        blob,
+        web.ResponseInit(
+          status: 200,
+          headers:
+              (<String, String>{
+                    'Content-Type': 'application/octet-stream',
+                  }).jsify()
+                  as web.HeadersInit,
+        ),
+      );
+      await cache
+          .put(_partialChunkCacheUrl(key, index).toJS, response)
+          .toDart;
+    } catch (_) {}
+  }
+
+  Future<Uint8List?> _readPartialChunkBytes(String key, int index) async {
+    final Uint8List? mem = _partialMemoryChunks[key]?[index];
+    if (mem != null) return mem;
+    try {
+      final web.Cache cache =
+          await web.window.caches.open(_partialBucketName).toDart;
+      final web.Response? response = await cache
+          .match(_partialChunkCacheUrl(key, index).toJS)
+          .toDart;
+      if (response != null) {
+        final JSArrayBuffer buffer = await response.arrayBuffer().toDart;
+        final Uint8List data = buffer.toDart.asUint8List();
+        _partialMemoryChunks.putIfAbsent(key, () => <int, Uint8List>{})[index] =
+            data;
+        return data;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _deletePartialData(String key) async {
+    final WebPartialMeta? meta = _partialIndex.remove(key);
+    _partialMemoryChunks.remove(key);
+    _flushPartialIndexToStorage();
+    if (meta != null) {
+      try {
+        final web.Cache cache =
+            await web.window.caches.open(_partialBucketName).toDart;
+        for (final WebChunkMeta chunk in meta.chunks) {
+          await cache
+              .delete(_partialChunkCacheUrl(key, chunk.index).toJS)
+              .toDart;
+        }
+      } catch (_) {}
+    }
+  }
+
+  Future<int> _purgeExpiredPartials() async {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final int ttlMs = _config.incompleteDownloadTtlSeconds * 1000;
+    final List<String> expiredKeys = <String>[];
+    for (final MapEntry<String, WebPartialMeta> entry in _partialIndex.entries) {
+      if (_activeControls.containsKey(entry.key) ||
+          _inFlightRequests.containsKey(entry.key)) {
+        continue;
+      }
+      final WebPartialMeta meta = entry.value;
+      final bool expiredByExpiresAt =
+          meta.expiresAtMs > 0 && now > meta.expiresAtMs;
+      final bool expiredByTtl =
+          ttlMs >= 0 && (now - meta.updatedAtMs) > ttlMs;
+      if (expiredByExpiresAt || expiredByTtl) {
+        expiredKeys.add(entry.key);
+      }
+    }
+    for (final String key in expiredKeys) {
+      await _deletePartialData(key);
+    }
+    return expiredKeys.length;
   }
 
   Future<void> _putBrowserCacheBytes(
@@ -118,45 +272,42 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   ) async {
     _memoryBlobs[key] = bytes;
     try {
-      final cache = await web.window.caches
-          .open(_config.cacheSubdirectory)
-          .toDart;
-      final jsBytes = bytes.toJS;
-      final blobParts = <JSAny>[jsBytes].toJS;
-      final blob = web.Blob(blobParts, web.BlobPropertyBag(type: mimeType));
-      final oldUrl = _blobUrls[key];
+      final web.Cache cache =
+          await web.window.caches.open(_config.cacheSubdirectory).toDart;
+      final web.Blob blob = web.Blob(
+        <JSAny>[bytes.toJS].toJS,
+        web.BlobPropertyBag(type: mimeType),
+      );
+      final String? oldUrl = _blobUrls[key];
       if (oldUrl != null) {
         web.URL.revokeObjectURL(oldUrl);
       }
       _blobUrls[key] = web.URL.createObjectURL(blob);
-      final responseInit = web.ResponseInit(
-        status: 200,
-        headers:
-            (<String, String>{'Content-Type': mimeType}).jsify()
-                as web.HeadersInit,
+      final web.Response response = web.Response(
+        blob,
+        web.ResponseInit(
+          status: 200,
+          headers:
+              (<String, String>{'Content-Type': mimeType}).jsify()
+                  as web.HeadersInit,
+        ),
       );
-      final response = web.Response(blob, responseInit);
       await cache.put('https://xuehua.cache.local/$key'.toJS, response).toDart;
-    } catch (_) {
-      // Fallback to _memoryBlobs when CacheStorage is unavailable (e.g. insecure HTTP context).
-    }
+    } catch (_) {}
   }
 
   Future<Uint8List?> _readBrowserCacheBytes(String key) async {
-    final mem = _memoryBlobs[key];
-    if (mem != null) {
-      return mem;
-    }
+    final Uint8List? mem = _memoryBlobs[key];
+    if (mem != null) return mem;
     try {
-      final cache = await web.window.caches
-          .open(_config.cacheSubdirectory)
-          .toDart;
-      final response = await cache
+      final web.Cache cache =
+          await web.window.caches.open(_config.cacheSubdirectory).toDart;
+      final web.Response? response = await cache
           .match('https://xuehua.cache.local/$key'.toJS)
           .toDart;
       if (response != null) {
-        final buffer = await response.arrayBuffer().toDart;
-        final data = buffer.toDart.asUint8List();
+        final JSArrayBuffer buffer = await response.arrayBuffer().toDart;
+        final Uint8List data = buffer.toDart.asUint8List();
         _memoryBlobs[key] = data;
         return data;
       }
@@ -166,45 +317,64 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
 
   Future<void> _deleteBrowserCacheEntry(String key) async {
     _memoryBlobs.remove(key);
-    final blobUrl = _blobUrls.remove(key);
+    final String? blobUrl = _blobUrls.remove(key);
     if (blobUrl != null) {
       try {
         web.URL.revokeObjectURL(blobUrl);
       } catch (_) {}
     }
     try {
-      final cache = await web.window.caches
-          .open(_config.cacheSubdirectory)
-          .toDart;
+      final web.Cache cache =
+          await web.window.caches.open(_config.cacheSubdirectory).toDart;
       await cache.delete('https://xuehua.cache.local/$key'.toJS).toDart;
     } catch (_) {}
   }
 
+  /// 应用全局缓存管理器配置并更新连接信号量上限。
+  ///
+  /// Applies global cache manager configuration and updates the connection semaphore limit.
+  ///
+  /// 参数 / Parameters:
+  /// - [config]: 新的全局配置对象 / New global configuration.
   @override
   Future<void> configure(CacheManagerConfig config) async {
     _ensureInitialized();
     _config = config;
+    _connectionSemaphore.updateLimit(config.maxTotalDownloadConnections);
+    await _purgeExpiredPartials();
     if (_config.autoTrimOnWrite) {
       await _enforceQuota();
     }
   }
 
+  /// 下载并缓存指定网络文件，支持并发去重、分片拉取与断点续传。
+  ///
+  /// Downloads and caches a remote file with request coalescing, concurrent
+  /// Range chunking, and checkpoint resumption.
+  ///
+  /// 参数 / Parameters:
+  /// - [request]: 下载请求参数 / Download request parameters.
+  ///
+  /// 返回 / Returns:
+  /// 包含缓存条目与传输统计的 [CacheFetchResult] / Resolved [CacheFetchResult].
   @override
   Future<CacheFetchResult> downloadFile(CacheRequest request) async {
     _ensureInitialized();
-    final key = _resolveKey(request.url, customKey: request.customKey);
+    final String key = _resolveKey(request.url, customKey: request.customKey);
 
-    final inFlight = _inFlightRequests[key];
+    final Future<CacheFetchResult>? inFlight = _inFlightRequests[key];
     if (inFlight != null) {
       return inFlight;
     }
 
-    final future = _executeDownload(key, request);
+    final Future<CacheFetchResult> future = _executeDownload(key, request);
     _inFlightRequests[key] = future;
     try {
       return await future;
     } finally {
-      _inFlightRequests.remove(key);
+      if (identical(_inFlightRequests[key], future)) {
+        _inFlightRequests.remove(key);
+      }
     }
   }
 
@@ -212,15 +382,15 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     String key,
     CacheRequest request,
   ) async {
-    final startTime = DateTime.now().millisecondsSinceEpoch;
-    final existing = _index[key];
+    final int startTime = DateTime.now().millisecondsSinceEpoch;
+    final CacheEntry? existing = _index[key];
 
     if (!request.forceRefresh && existing != null && !existing.isExpired) {
-      final bytes = await _readBrowserCacheBytes(key);
+      final Uint8List? bytes = await _readBrowserCacheBytes(key);
       if (bytes != null) {
         _hitCount++;
-        final now = DateTime.now().millisecondsSinceEpoch;
-        final updated = CacheEntry(
+        final int now = DateTime.now().millisecondsSinceEpoch;
+        final CacheEntry updated = CacheEntry(
           key: existing.key,
           url: existing.url,
           filePath: _blobUrls[key] ?? existing.filePath,
@@ -247,6 +417,8 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
             bytesReceived: updated.sizeBytes,
             totalBytes: updated.sizeBytes,
             filePath: updated.filePath,
+            completedChunks: 1,
+            totalChunks: 1,
           ),
         );
         return CacheFetchResult(
@@ -258,6 +430,24 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     }
 
     _missCount++;
+    final WebDownloadControl control = WebDownloadControl();
+    _activeControls[key] = control;
+
+    final bool effectiveEnableChunked =
+        request.enableChunkedDownload ?? _config.enableChunkedDownload;
+    final bool effectiveEnableResumable =
+        request.enableResumableDownload ?? _config.enableResumableDownload;
+    final int configuredThreads =
+        request.chunkDownloadThreads ?? _config.chunkDownloadThreads;
+    final int effectiveThreads = math.max(
+      1,
+      math.min(configuredThreads, _config.maxTotalDownloadConnections),
+    );
+    final int effectiveChunkSize = math.max(
+      64 * 1024,
+      request.chunkSizeBytes ?? _config.chunkSizeBytes,
+    );
+
     _progressController.add(
       CacheProgressEvent(
         key: key,
@@ -268,188 +458,77 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       ),
     );
 
-    final abortController = web.AbortController();
-    _activeAborts[key] = abortController;
+    bool hasRestartedAfterMutation = false;
 
     try {
-      final headersMap = <String, String>{
-        ..._config.defaultHeaders,
-        ...request.headers,
-      };
-      if (_config.respectHttpCacheHeaders && existing != null) {
-        if (existing.eTag != null && existing.eTag!.isNotEmpty) {
-          headersMap['If-None-Match'] = existing.eTag!;
-        }
-        if (existing.lastModified != null &&
-            existing.lastModified!.isNotEmpty) {
-          headersMap['If-Modified-Since'] = existing.lastModified!;
+      while (true) {
+        try {
+          return await _performDownloadAttempt(
+            key: key,
+            request: request,
+            existing: existing,
+            control: control,
+            startTime: startTime,
+            enableChunked: effectiveEnableChunked,
+            enableResumable: effectiveEnableResumable,
+            threads: effectiveThreads,
+            chunkSizeBytes: effectiveChunkSize,
+          );
+        } on WebRemoteMutationException {
+          await _deletePartialData(key);
+          if (hasRestartedAfterMutation) {
+            throw PlatformException(
+              code: 'REMOTE_FILE_MUTATED',
+              message:
+                  'Remote file changed repeatedly during chunked download for ${request.url}',
+            );
+          }
+          hasRestartedAfterMutation = true;
         }
       }
-
-      final requestInit = web.RequestInit(
-        method: 'GET',
-        headers: headersMap.jsify() as web.HeadersInit,
-        signal: abortController.signal,
-      );
-
-      final response = await web.window
-          .fetch(request.url.toJS, requestInit)
-          .toDart;
-      final status = response.status;
-
-      if (status == 304 && existing != null) {
-        final now = DateTime.now().millisecondsSinceEpoch;
-        final ttlSec = request.ttlSeconds ?? _config.defaultTtlSeconds;
-        final refreshed = CacheEntry(
-          key: existing.key,
-          url: existing.url,
-          filePath: _blobUrls[key] ?? existing.filePath,
-          sizeBytes: existing.sizeBytes,
-          createdAtMs: existing.createdAtMs,
-          lastAccessedAtMs: now,
-          expiresAtMs: now + ttlSec * 1000,
-          hitCount: existing.hitCount + 1,
-          tag: request.tag ?? existing.tag,
-          mimeType: existing.mimeType,
-          eTag: response.headers.get('etag') ?? existing.eTag,
-          lastModified:
-              response.headers.get('last-modified') ?? existing.lastModified,
-          checksum: existing.checksum,
-          checksumAlgorithm: existing.checksumAlgorithm,
-          pinned: request.pinned || existing.pinned,
-        );
-        _index[key] = refreshed;
-        _schedulePersistIndex();
+    } catch (error) {
+      if (control.paused) {
+        final WebPartialMeta? partial = _partialIndex[key];
         _progressController.add(
           CacheProgressEvent(
             key: key,
             url: request.url,
-            state: CacheTransferState.cacheHit,
-            bytesReceived: refreshed.sizeBytes,
-            totalBytes: refreshed.sizeBytes,
-            filePath: refreshed.filePath,
+            state: CacheTransferState.paused,
+            bytesReceived: partial?.downloadedBytes ?? 0,
+            totalBytes: partial?.totalBytes ?? -1,
+            completedChunks: partial?.completedChunks ?? 0,
+            totalChunks: partial?.chunks.length ?? 0,
+            isChunked: (partial?.chunks.length ?? 0) > 1,
           ),
         );
-        return CacheFetchResult(
-          entry: refreshed,
-          source: CacheResultSource.revalidated,
-          httpStatusCode: 304,
-          elapsedMs: DateTime.now().millisecondsSinceEpoch - startTime,
-        );
-      }
-
-      if (status < 200 || status >= 300) {
         throw PlatformException(
-          code: 'HTTP_ERROR',
-          message: 'HTTP request failed with status $status for ${request.url}',
-          details: status,
+          code: 'PAUSED',
+          message: 'Download paused for ${request.url}',
         );
       }
-
-      final arrayBuffer = await response.arrayBuffer().toDart;
-      final bytes = arrayBuffer.toDart.asUint8List();
-
-      _progressController.add(
-        CacheProgressEvent(
-          key: key,
-          url: request.url,
-          state: CacheTransferState.inProgress,
-          bytesReceived: bytes.length,
-          totalBytes: bytes.length,
-        ),
-      );
-
-      String? computedChecksum;
-      if (request.checksumAlgorithm != CacheChecksumAlgorithm.none) {
-        computedChecksum =
-            request.checksumAlgorithm == CacheChecksumAlgorithm.md5
-            ? CacheHashUtils.md5Hex(bytes)
-            : CacheHashUtils.sha256Hex(bytes);
-        if (request.expectedChecksum != null &&
-            request.expectedChecksum!.isNotEmpty &&
-            computedChecksum.toLowerCase() !=
-                request.expectedChecksum!.trim().toLowerCase()) {
-          throw PlatformException(
-            code: 'CHECKSUM_MISMATCH',
-            message:
-                'Checksum mismatch for ${request.url}: expected ${request.expectedChecksum}, got $computedChecksum',
-          );
+      if (control.canceled) {
+        if (control.deletePartialOnCancel) {
+          await _deletePartialData(key);
         }
+        _progressController.add(
+          CacheProgressEvent(
+            key: key,
+            url: request.url,
+            state: CacheTransferState.canceled,
+            bytesReceived: 0,
+            totalBytes: -1,
+          ),
+        );
+        throw PlatformException(
+          code: 'CANCELED',
+          message: 'Download canceled for ${request.url}',
+        );
       }
-
-      final mimeType =
-          response.headers.get('content-type')?.split(';').first.trim() ??
-          'application/octet-stream';
-      final eTag = response.headers.get('etag');
-      final lastModified = response.headers.get('last-modified');
-      final cacheControl = response.headers.get('cache-control');
-
-      var ttlSeconds = request.ttlSeconds ?? _config.defaultTtlSeconds;
-      if (request.ttlSeconds == null &&
-          _config.respectHttpCacheHeaders &&
-          cacheControl != null) {
-        final match = RegExp(r'max-age=(\d+)').firstMatch(cacheControl);
-        if (match != null) {
-          final parsed = int.tryParse(match.group(1)!);
-          if (parsed != null && parsed >= 0) {
-            ttlSeconds = parsed;
-          }
-        }
+      if (!effectiveEnableResumable) {
+        await _deletePartialData(key);
       }
-
-      await _putBrowserCacheBytes(key, bytes, mimeType);
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final entry = CacheEntry(
-        key: key,
-        url: request.url,
-        filePath:
-            _blobUrls[key] ?? 'web-cache://${_config.cacheSubdirectory}/$key',
-        sizeBytes: bytes.length,
-        createdAtMs: now,
-        lastAccessedAtMs: now,
-        expiresAtMs: now + ttlSeconds * 1000,
-        hitCount: 1,
-        tag: request.tag,
-        mimeType: mimeType,
-        eTag: eTag,
-        lastModified: lastModified,
-        checksum: computedChecksum,
-        checksumAlgorithm: request.checksumAlgorithm,
-        pinned: request.pinned,
-      );
-
-      final previous = _index[key];
-      if (previous != null) {
-        _totalCachedBytes -= previous.sizeBytes;
-      }
-      _index[key] = entry;
-      _totalCachedBytes += entry.sizeBytes;
-
-      if (_config.autoTrimOnWrite) {
-        await _enforceQuota(protectedKey: key);
-      }
-      _schedulePersistIndex();
-
-      _progressController.add(
-        CacheProgressEvent(
-          key: key,
-          url: request.url,
-          state: CacheTransferState.completed,
-          bytesReceived: bytes.length,
-          totalBytes: bytes.length,
-          filePath: entry.filePath,
-        ),
-      );
-
-      return CacheFetchResult(
-        entry: entry,
-        source: CacheResultSource.networkDownload,
-        httpStatusCode: status,
-        elapsedMs: DateTime.now().millisecondsSinceEpoch - startTime,
-      );
-    } catch (error) {
       if (request.fallbackToCacheOnError && existing != null) {
-        final fallbackBytes = await _readBrowserCacheBytes(key);
+        final Uint8List? fallbackBytes = await _readBrowserCacheBytes(key);
         if (fallbackBytes != null) {
           return CacheFetchResult(
             entry: existing,
@@ -470,10 +549,807 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       );
       rethrow;
     } finally {
-      _activeAborts.remove(key);
+      if (identical(_activeControls[key], control)) {
+        _activeControls.remove(key);
+      }
     }
   }
 
+  Future<CacheFetchResult> _performDownloadAttempt({
+    required String key,
+    required CacheRequest request,
+    required CacheEntry? existing,
+    required WebDownloadControl control,
+    required int startTime,
+    required bool enableChunked,
+    required bool enableResumable,
+    required int threads,
+    required int chunkSizeBytes,
+  }) async {
+    final String? host = Uri.tryParse(request.url)?.host;
+
+    // 1. Check valid local checkpoint regardless of `forceRefresh` so paused
+    // force-refresh downloads resume cleanly while `If-Range` guards freshness.
+    if (enableChunked && enableResumable) {
+      final WebPartialMeta? saved = _partialIndex[key];
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      final int ttlMs = _config.incompleteDownloadTtlSeconds * 1000;
+      final bool notExpired =
+          saved != null &&
+          (saved.expiresAtMs <= 0 || now <= saved.expiresAtMs) &&
+          (ttlMs < 0 || (now - saved.updatedAtMs) <= ttlMs);
+      if (saved != null &&
+          notExpired &&
+          saved.url == request.url &&
+          saved.totalBytes > 0 &&
+          saved.chunks.isNotEmpty) {
+        return _executeChunkedWorkers(
+          key: key,
+          request: request,
+          meta: saved,
+          control: control,
+          startTime: startTime,
+          threads: threads,
+          isResumed: true,
+        );
+      }
+    }
+
+    // 2. Fall back to single-stream GET when chunking is disabled or host is known unsupported.
+    if (!enableChunked ||
+        (host != null && _hostsWithoutRangeSupport.contains(host))) {
+      return _executeSingleStreamFetch(
+        key: key,
+        request: request,
+        existing: existing,
+        control: control,
+        startTime: startTime,
+      );
+    }
+
+    // 3. Zero-extra-RTT First-Chunk Range Probe.
+    final Map<String, String> headersMap = <String, String>{
+      ..._config.defaultHeaders,
+      ...request.headers,
+    };
+    final bool hasUserRange = headersMap.keys.any(
+      (k) => k.toLowerCase() == 'range',
+    );
+    if (!hasUserRange) {
+      headersMap['Range'] = 'bytes=0-${_config.minChunkedDownloadBytes - 1}';
+    }
+    if (_config.respectHttpCacheHeaders && existing != null) {
+      if (existing.eTag != null && existing.eTag!.isNotEmpty) {
+        headersMap['If-None-Match'] = existing.eTag!;
+      }
+      if (existing.lastModified != null && existing.lastModified!.isNotEmpty) {
+        headersMap['If-Modified-Since'] = existing.lastModified!;
+      }
+    }
+
+    web.Response response;
+    await _connectionSemaphore.acquire();
+    final web.AbortController probeAbort = web.AbortController();
+    control.controllers.add(probeAbort);
+    try {
+      response = await web.window
+          .fetch(
+            request.url.toJS,
+            web.RequestInit(
+              method: 'GET',
+              headers: headersMap.jsify() as web.HeadersInit,
+              signal: probeAbort.signal,
+            ),
+          )
+          .toDart;
+    } catch (_) {
+      control.controllers.remove(probeAbort);
+      _connectionSemaphore.release();
+      if (control.isStopped) rethrow;
+      // Only mark host as non-Range-supporting if a plain GET succeeds;
+      // otherwise the error was likely an offline/transient network failure.
+      final CacheFetchResult fallbackResult = await _executeSingleStreamFetch(
+        key: key,
+        request: request,
+        existing: existing,
+        control: control,
+        startTime: startTime,
+      );
+      if (host != null && host.isNotEmpty) {
+        _hostsWithoutRangeSupport.add(host);
+      }
+      return fallbackResult;
+    }
+
+    try {
+      final int status = response.status;
+      if (status == 304 && existing != null) {
+        return _handle304Revalidated(
+          key: key,
+          request: request,
+          existing: existing,
+          response: response,
+          startTime: startTime,
+        );
+      }
+
+      if (status == 416) {
+        final String? cr = response.headers.get('content-range');
+        if (WebHttpUtils.isZeroLengthRangeHeader(cr)) {
+          return await _commitBytes(
+            key: key,
+            request: request,
+            bytes: Uint8List(0),
+            status: 200,
+            mimeType:
+                response.headers.get('content-type')?.split(';').first.trim() ??
+                'application/octet-stream',
+            eTag: response.headers.get('etag'),
+            lastModified: response.headers.get('last-modified'),
+            cacheControl: response.headers.get('cache-control'),
+            startTime: startTime,
+            usedChunked: false,
+            resumedFromPartial: false,
+            chunkCount: 1,
+            threadsUsed: 1,
+          );
+        }
+        control.controllers.remove(probeAbort);
+        _connectionSemaphore.release();
+        return await _executeSingleStreamFetch(
+          key: key,
+          request: request,
+          existing: existing,
+          control: control,
+          startTime: startTime,
+        );
+      }
+
+      if (status == 200) {
+        final Uint8List bytes =
+            (await response.arrayBuffer().toDart).toDart.asUint8List();
+        return await _commitBytes(
+          key: key,
+          request: request,
+          bytes: bytes,
+          status: 200,
+          mimeType:
+              response.headers.get('content-type')?.split(';').first.trim() ??
+              'application/octet-stream',
+          eTag: response.headers.get('etag'),
+          lastModified: response.headers.get('last-modified'),
+          cacheControl: response.headers.get('cache-control'),
+          startTime: startTime,
+          usedChunked: false,
+          resumedFromPartial: false,
+          chunkCount: 1,
+          threadsUsed: 1,
+        );
+      }
+
+      if (status == 206) {
+        final ({int start, int end, int total})? parsed =
+            WebHttpUtils.parseContentRange(
+              response.headers.get('content-range'),
+            );
+        if (parsed == null || parsed.start != 0) {
+          control.controllers.remove(probeAbort);
+          _connectionSemaphore.release();
+          return await _executeSingleStreamFetch(
+            key: key,
+            request: request,
+            existing: existing,
+            control: control,
+            startTime: startTime,
+          );
+        }
+
+        final Uint8List firstBytes =
+            (await response.arrayBuffer().toDart).toDart.asUint8List();
+        final int expectedFirstLen = parsed.end - parsed.start + 1;
+        if (firstBytes.length != expectedFirstLen) {
+          control.controllers.remove(probeAbort);
+          _connectionSemaphore.release();
+          return await _executeSingleStreamFetch(
+            key: key,
+            request: request,
+            existing: existing,
+            control: control,
+            startTime: startTime,
+          );
+        }
+
+        final String mimeType =
+            response.headers.get('content-type')?.split(';').first.trim() ??
+            'application/octet-stream';
+        final String? eTag = response.headers.get('etag');
+        final String? lastModified = response.headers.get('last-modified');
+        final String? cacheControl = response.headers.get('cache-control');
+
+        if (parsed.end + 1 >= parsed.total) {
+          return await _commitBytes(
+            key: key,
+            request: request,
+            bytes: firstBytes,
+            status: 206,
+            mimeType: mimeType,
+            eTag: eTag,
+            lastModified: lastModified,
+            cacheControl: cacheControl,
+            startTime: startTime,
+            usedChunked: false,
+            resumedFromPartial: false,
+            chunkCount: 1,
+            threadsUsed: 1,
+          );
+        }
+
+        final int now = DateTime.now().millisecondsSinceEpoch;
+        final List<WebChunkMeta> chunks = WebHttpUtils.planChunks(
+          firstEnd: parsed.end,
+          totalBytes: parsed.total,
+          threads: threads,
+          chunkSizeBytes: chunkSizeBytes,
+        );
+        await _putPartialChunkBytes(key, 0, firstBytes);
+        final WebPartialMeta meta = WebPartialMeta(
+          key: key,
+          url: request.url,
+          totalBytes: parsed.total,
+          contentType: mimeType,
+          eTag: eTag,
+          lastModified: lastModified,
+          cacheControl: cacheControl,
+          updatedAtMs: now,
+          expiresAtMs: now + _config.incompleteDownloadTtlSeconds * 1000,
+          chunks: chunks,
+        );
+        _partialIndex[key] = meta;
+        _flushPartialIndexToStorage();
+
+        control.controllers.remove(probeAbort);
+        _connectionSemaphore.release();
+
+        return await _executeChunkedWorkers(
+          key: key,
+          request: request,
+          meta: meta,
+          control: control,
+          startTime: startTime,
+          threads: threads,
+          isResumed: false,
+        );
+      }
+
+      throw PlatformException(
+        code: 'HTTP_ERROR',
+        message: 'HTTP request failed with status $status for ${request.url}',
+        details: status,
+      );
+    } finally {
+      if (control.controllers.remove(probeAbort)) {
+        _connectionSemaphore.release();
+      }
+    }
+  }
+
+  Future<CacheFetchResult> _executeChunkedWorkers({
+    required String key,
+    required CacheRequest request,
+    required WebPartialMeta meta,
+    required WebDownloadControl control,
+    required int startTime,
+    required int threads,
+    required bool isResumed,
+  }) async {
+    final List<WebChunkMeta> pending =
+        meta.chunks.where((c) => !c.completed).toList();
+    int bytesReceived = meta.downloadedBytes;
+    int completedCount = meta.completedChunks;
+    final int totalChunks = meta.chunks.length;
+    final WebSpeedTracker speedTracker = WebSpeedTracker(bytesReceived);
+    int lastProgressMs = 0;
+    int activeWorkers = 0;
+    int peakWorkers = 1;
+    Object? fatalError;
+
+    void emitProgress({bool force = false}) {
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      if (!force && now - lastProgressMs < 50) return;
+      lastProgressMs = now;
+      _progressController.add(
+        CacheProgressEvent(
+          key: key,
+          url: request.url,
+          state: CacheTransferState.inProgress,
+          bytesReceived: bytesReceived,
+          totalBytes: meta.totalBytes,
+          speedBytesPerSecond: speedTracker.sample(bytesReceived),
+          activeThreads: activeWorkers,
+          completedChunks: completedCount,
+          totalChunks: totalChunks,
+          isChunked: totalChunks > 1,
+          isResumed: isResumed,
+        ),
+      );
+    }
+
+    emitProgress(force: true);
+
+    int cursor = 0;
+    final int workerCount = math.max(
+      1,
+      math.min(threads, math.max(1, pending.length)),
+    );
+
+    Future<void> worker() async {
+      while (!control.isStopped && fatalError == null) {
+        if (cursor >= pending.length) return;
+        final WebChunkMeta chunk = pending[cursor++];
+        activeWorkers++;
+        if (activeWorkers > peakWorkers) peakWorkers = activeWorkers;
+        try {
+          await _fetchSingleChunkWithRetry(
+            key: key,
+            request: request,
+            meta: meta,
+            chunk: chunk,
+            control: control,
+          );
+          if (!control.isStopped && fatalError == null) {
+            chunk.completed = true;
+            bytesReceived += chunk.length;
+            completedCount++;
+            final int now = DateTime.now().millisecondsSinceEpoch;
+            meta.updatedAtMs = now;
+            meta.expiresAtMs = now + _config.incompleteDownloadTtlSeconds * 1000;
+            _flushPartialIndexToStorage();
+            emitProgress();
+          }
+        } catch (err) {
+          fatalError ??= err;
+          control.abortAll();
+          return;
+        } finally {
+          activeWorkers = math.max(0, activeWorkers - 1);
+        }
+      }
+    }
+
+    if (pending.isNotEmpty) {
+      await Future.wait<void>(
+        List<Future<void>>.generate(workerCount, (_) => worker()),
+      );
+    }
+
+    if (control.isStopped) {
+      throw StateError(control.paused ? 'PAUSED' : 'CANCELED');
+    }
+    if (fatalError != null) {
+      throw fatalError!;
+    }
+
+    final Uint8List assembled = Uint8List(meta.totalBytes);
+    int offset = 0;
+    for (final WebChunkMeta chunk in meta.chunks) {
+      final Uint8List? part = await _readPartialChunkBytes(key, chunk.index);
+      if (part == null || part.length != chunk.length) {
+        throw const WebRemoteMutationException(
+          'Missing or truncated chunk part',
+        );
+      }
+      assembled.setRange(offset, offset + part.length, part);
+      offset += part.length;
+    }
+
+    await _deletePartialData(key);
+    return _commitBytes(
+      key: key,
+      request: request,
+      bytes: assembled,
+      status: 206,
+      mimeType: meta.contentType,
+      eTag: meta.eTag,
+      lastModified: meta.lastModified,
+      cacheControl: meta.cacheControl,
+      startTime: startTime,
+      usedChunked: totalChunks > 1,
+      resumedFromPartial: isResumed,
+      chunkCount: totalChunks,
+      threadsUsed: peakWorkers,
+    );
+  }
+
+  Future<void> _fetchSingleChunkWithRetry({
+    required String key,
+    required CacheRequest request,
+    required WebPartialMeta meta,
+    required WebChunkMeta chunk,
+    required WebDownloadControl control,
+  }) async {
+    int attempt = 0;
+    while (true) {
+      if (control.isStopped) return;
+      await _connectionSemaphore.acquire();
+      final web.AbortController abort = web.AbortController();
+      control.controllers.add(abort);
+      try {
+        final Map<String, String> headers = <String, String>{
+          ..._config.defaultHeaders,
+          ...request.headers,
+          'Range': 'bytes=${chunk.start}-${chunk.end}',
+        };
+        if (WebHttpUtils.isStrongETag(meta.eTag)) {
+          headers['If-Range'] = meta.eTag!;
+        } else if (meta.lastModified != null && meta.lastModified!.isNotEmpty) {
+          headers['If-Range'] = meta.lastModified!;
+        }
+
+        final web.Response response = await web.window
+            .fetch(
+              request.url.toJS,
+              web.RequestInit(
+                method: 'GET',
+                headers: headers.jsify() as web.HeadersInit,
+                signal: abort.signal,
+              ),
+            )
+            .toDart;
+        final int status = response.status;
+
+        if (status == 200 || status == 412 || status == 416) {
+          throw WebRemoteMutationException('Chunk ${chunk.index} got $status');
+        }
+        if (status == 206) {
+          final ({int start, int end, int total})? parsed =
+              WebHttpUtils.parseContentRange(
+                response.headers.get('content-range'),
+              );
+          if (parsed != null && parsed.total != meta.totalBytes) {
+            throw const WebRemoteMutationException('Total byte length changed');
+          }
+          final String? respETag = response.headers.get('etag');
+          if (WebHttpUtils.isStrongETag(meta.eTag) &&
+              WebHttpUtils.isStrongETag(respETag) &&
+              respETag != meta.eTag) {
+            throw const WebRemoteMutationException('Strong ETag changed');
+          }
+          final Uint8List bytes =
+              (await response.arrayBuffer().toDart).toDart.asUint8List();
+          if (bytes.length != chunk.length) {
+            throw PlatformException(
+              code: 'CHUNK_INCOMPLETE',
+              message:
+                  'Chunk ${chunk.index} expected ${chunk.length} bytes, got ${bytes.length}',
+            );
+          }
+          await _putPartialChunkBytes(key, chunk.index, bytes);
+          return;
+        }
+
+        if (WebHttpUtils.isRecoverableHttpStatus(status) &&
+            attempt < _config.maxChunkRetries) {
+          final int delay = math.min(
+            10000,
+            _config.chunkRetryDelayMs * (1 << attempt),
+          );
+          attempt++;
+          if (control.controllers.remove(abort)) {
+            _connectionSemaphore.release();
+          }
+          await WebHttpUtils.sleepInterruptible(delay, control);
+          continue;
+        }
+
+        throw PlatformException(
+          code: 'HTTP_ERROR',
+          message:
+              'Chunk ${chunk.index} failed with status $status for ${request.url}',
+          details: status,
+        );
+      } on WebRemoteMutationException {
+        rethrow;
+      } on PlatformException catch (pe) {
+        // Never retry non-recoverable HTTP 4xx errors (e.g. 401/403/404).
+        if (pe.code == 'HTTP_ERROR') {
+          rethrow;
+        }
+        if (control.isStopped) rethrow;
+        if (attempt < _config.maxChunkRetries) {
+          final int delay = math.min(
+            10000,
+            _config.chunkRetryDelayMs * (1 << attempt),
+          );
+          attempt++;
+          if (control.controllers.remove(abort)) {
+            _connectionSemaphore.release();
+          }
+          await WebHttpUtils.sleepInterruptible(delay, control);
+          continue;
+        }
+        rethrow;
+      } catch (_) {
+        if (control.isStopped) rethrow;
+        if (attempt < _config.maxChunkRetries) {
+          final int delay = math.min(
+            10000,
+            _config.chunkRetryDelayMs * (1 << attempt),
+          );
+          attempt++;
+          if (control.controllers.remove(abort)) {
+            _connectionSemaphore.release();
+          }
+          await WebHttpUtils.sleepInterruptible(delay, control);
+          continue;
+        }
+        rethrow;
+      } finally {
+        if (control.controllers.remove(abort)) {
+          _connectionSemaphore.release();
+        }
+      }
+    }
+  }
+
+  Future<CacheFetchResult> _executeSingleStreamFetch({
+    required String key,
+    required CacheRequest request,
+    required CacheEntry? existing,
+    required WebDownloadControl control,
+    required int startTime,
+  }) async {
+    await _connectionSemaphore.acquire();
+    final web.AbortController abort = web.AbortController();
+    control.controllers.add(abort);
+    try {
+      final Map<String, String> headersMap = <String, String>{
+        ..._config.defaultHeaders,
+        ...request.headers,
+      };
+      if (_config.respectHttpCacheHeaders && existing != null) {
+        if (existing.eTag != null && existing.eTag!.isNotEmpty) {
+          headersMap['If-None-Match'] = existing.eTag!;
+        }
+        if (existing.lastModified != null &&
+            existing.lastModified!.isNotEmpty) {
+          headersMap['If-Modified-Since'] = existing.lastModified!;
+        }
+      }
+
+      final web.Response response = await web.window
+          .fetch(
+            request.url.toJS,
+            web.RequestInit(
+              method: 'GET',
+              headers: headersMap.jsify() as web.HeadersInit,
+              signal: abort.signal,
+            ),
+          )
+          .toDart;
+      final int status = response.status;
+
+      if (status == 304 && existing != null) {
+        return _handle304Revalidated(
+          key: key,
+          request: request,
+          existing: existing,
+          response: response,
+          startTime: startTime,
+        );
+      }
+
+      if (status < 200 || status >= 300) {
+        throw PlatformException(
+          code: 'HTTP_ERROR',
+          message: 'HTTP request failed with status $status for ${request.url}',
+          details: status,
+        );
+      }
+
+      final Uint8List bytes =
+          (await response.arrayBuffer().toDart).toDart.asUint8List();
+      _progressController.add(
+        CacheProgressEvent(
+          key: key,
+          url: request.url,
+          state: CacheTransferState.inProgress,
+          bytesReceived: bytes.length,
+          totalBytes: bytes.length,
+          activeThreads: 1,
+          completedChunks: 1,
+          totalChunks: 1,
+        ),
+      );
+
+      return await _commitBytes(
+        key: key,
+        request: request,
+        bytes: bytes,
+        status: status,
+        mimeType:
+            response.headers.get('content-type')?.split(';').first.trim() ??
+            'application/octet-stream',
+        eTag: response.headers.get('etag'),
+        lastModified: response.headers.get('last-modified'),
+        cacheControl: response.headers.get('cache-control'),
+        startTime: startTime,
+        usedChunked: false,
+        resumedFromPartial: false,
+        chunkCount: 1,
+        threadsUsed: 1,
+      );
+    } finally {
+      if (control.controllers.remove(abort)) {
+        _connectionSemaphore.release();
+      }
+    }
+  }
+
+  CacheFetchResult _handle304Revalidated({
+    required String key,
+    required CacheRequest request,
+    required CacheEntry existing,
+    required web.Response response,
+    required int startTime,
+  }) {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final int ttlSec = request.ttlSeconds ?? _config.defaultTtlSeconds;
+    final CacheEntry refreshed = CacheEntry(
+      key: existing.key,
+      url: existing.url,
+      filePath: _blobUrls[key] ?? existing.filePath,
+      sizeBytes: existing.sizeBytes,
+      createdAtMs: existing.createdAtMs,
+      lastAccessedAtMs: now,
+      expiresAtMs: now + ttlSec * 1000,
+      hitCount: existing.hitCount + 1,
+      tag: request.tag ?? existing.tag,
+      mimeType: existing.mimeType,
+      eTag: response.headers.get('etag') ?? existing.eTag,
+      lastModified:
+          response.headers.get('last-modified') ?? existing.lastModified,
+      checksum: existing.checksum,
+      checksumAlgorithm: existing.checksumAlgorithm,
+      pinned: request.pinned || existing.pinned,
+    );
+    _index[key] = refreshed;
+    _schedulePersistIndex();
+    _progressController.add(
+      CacheProgressEvent(
+        key: key,
+        url: request.url,
+        state: CacheTransferState.cacheHit,
+        bytesReceived: refreshed.sizeBytes,
+        totalBytes: refreshed.sizeBytes,
+        filePath: refreshed.filePath,
+        completedChunks: 1,
+        totalChunks: 1,
+      ),
+    );
+    return CacheFetchResult(
+      entry: refreshed,
+      source: CacheResultSource.revalidated,
+      httpStatusCode: 304,
+      elapsedMs: DateTime.now().millisecondsSinceEpoch - startTime,
+    );
+  }
+
+  Future<CacheFetchResult> _commitBytes({
+    required String key,
+    required CacheRequest request,
+    required Uint8List bytes,
+    required int status,
+    required String mimeType,
+    required String? eTag,
+    required String? lastModified,
+    required String? cacheControl,
+    required int startTime,
+    required bool usedChunked,
+    required bool resumedFromPartial,
+    required int chunkCount,
+    required int threadsUsed,
+  }) async {
+    String? computedChecksum;
+    if (request.checksumAlgorithm != CacheChecksumAlgorithm.none) {
+      computedChecksum = request.checksumAlgorithm == CacheChecksumAlgorithm.md5
+          ? CacheHashUtils.md5Hex(bytes)
+          : CacheHashUtils.sha256Hex(bytes);
+      if (request.expectedChecksum != null &&
+          request.expectedChecksum!.isNotEmpty &&
+          computedChecksum.toLowerCase() !=
+              request.expectedChecksum!.trim().toLowerCase()) {
+        throw PlatformException(
+          code: 'CHECKSUM_MISMATCH',
+          message:
+              'Checksum mismatch for ${request.url}: expected ${request.expectedChecksum}, got $computedChecksum',
+        );
+      }
+    }
+
+    int ttlSeconds = request.ttlSeconds ?? _config.defaultTtlSeconds;
+    if (request.ttlSeconds == null &&
+        _config.respectHttpCacheHeaders &&
+        cacheControl != null) {
+      final RegExpMatch? match = RegExp(r'max-age=(\d+)').firstMatch(
+        cacheControl,
+      );
+      if (match != null) {
+        final int? parsed = int.tryParse(match.group(1)!);
+        if (parsed != null && parsed >= 0) {
+          ttlSeconds = parsed;
+        }
+      }
+    }
+
+    await _putBrowserCacheBytes(key, bytes, mimeType);
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final CacheEntry entry = CacheEntry(
+      key: key,
+      url: request.url,
+      filePath:
+          _blobUrls[key] ?? 'web-cache://${_config.cacheSubdirectory}/$key',
+      sizeBytes: bytes.length,
+      createdAtMs: now,
+      lastAccessedAtMs: now,
+      expiresAtMs: now + ttlSeconds * 1000,
+      hitCount: 1,
+      tag: request.tag,
+      mimeType: mimeType,
+      eTag: eTag,
+      lastModified: lastModified,
+      checksum: computedChecksum,
+      checksumAlgorithm: request.checksumAlgorithm,
+      pinned: request.pinned,
+    );
+
+    final CacheEntry? previous = _index[key];
+    if (previous != null) {
+      _totalCachedBytes -= previous.sizeBytes;
+    }
+    _index[key] = entry;
+    _totalCachedBytes += entry.sizeBytes;
+
+    if (_config.autoTrimOnWrite) {
+      await _enforceQuota(protectedKey: key);
+    }
+    _schedulePersistIndex();
+
+    _progressController.add(
+      CacheProgressEvent(
+        key: key,
+        url: request.url,
+        state: CacheTransferState.completed,
+        bytesReceived: bytes.length,
+        totalBytes: bytes.length,
+        filePath: entry.filePath,
+        completedChunks: chunkCount,
+        totalChunks: chunkCount,
+        isChunked: usedChunked,
+        isResumed: resumedFromPartial,
+      ),
+    );
+
+    return CacheFetchResult(
+      entry: entry,
+      source: CacheResultSource.networkDownload,
+      httpStatusCode: status,
+      elapsedMs: DateTime.now().millisecondsSinceEpoch - startTime,
+      usedChunkedDownload: usedChunked,
+      resumedFromPartial: resumedFromPartial,
+      chunkCount: chunkCount,
+      threadsUsed: threadsUsed,
+    );
+  }
+
+  /// 按 `maxConcurrentDownloads` 并发批量预取多个网络文件。
+  ///
+  /// Batch prefetches multiple remote files respecting `maxConcurrentDownloads`.
+  ///
+  /// 参数 / Parameters:
+  /// - [requests]: 待预取的请求列表 / List of requests to prefetch.
+  ///
+  /// 返回 / Returns:
+  /// 成功缓存的条目列表 / List of successfully cached [CacheEntry] objects.
   @override
   Future<List<CacheEntry>> prefetchAll(List<CacheRequest> requests) async {
     if (requests.isEmpty) {
@@ -486,7 +1362,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       requests.length,
       null,
     );
-    var cursor = 0;
+    int cursor = 0;
     Future<void> worker() async {
       while (true) {
         final int index = cursor;
@@ -507,36 +1383,116 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return slots.whereType<CacheEntry>().toList(growable: false);
   }
 
+  /// 暂停进行中的下载任务并保留已落盘的分片断点。
+  ///
+  /// Pauses an active download task while preserving persisted chunk checkpoints.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或原始 URL / Cache key or original URL.
+  ///
+  /// 返回 / Returns:
+  /// 若找到活跃任务并触发暂停返回 `true`，否则返回 `false` / `true` if paused.
   @override
-  Future<bool> cancelDownload(String keyOrUrl) async {
+  Future<bool> pauseDownload(String keyOrUrl) async {
     _ensureInitialized();
-    final key = _resolveKey(keyOrUrl);
-    final controller =
-        _activeAborts.remove(key) ?? _activeAborts.remove(keyOrUrl);
-    if (controller != null) {
-      controller.abort();
-      _progressController.add(
-        CacheProgressEvent(
-          key: key,
-          url: keyOrUrl,
-          state: CacheTransferState.canceled,
-          bytesReceived: 0,
-          totalBytes: -1,
-        ),
-      );
+    final String key = _resolveKey(keyOrUrl);
+    final WebDownloadControl? control =
+        _activeControls[key] ?? _activeControls[keyOrUrl];
+    if (control == null) {
+      return false;
+    }
+    control.paused = true;
+    control.abortAll();
+    return true;
+  }
+
+  /// 取消进行中的下载任务，并根据 [deletePartial] 决定是否清理临时断点。
+  ///
+  /// Cancels an active download task and optionally deletes partial checkpoints.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或原始 URL / Cache key or original URL.
+  /// - [deletePartial]: 是否删除未完成断点数据 / Whether to delete partial checkpoint data.
+  ///
+  /// 返回 / Returns:
+  /// 若找到活跃任务并取消返回 `true`，否则返回 `false` / `true` if an active task was canceled.
+  @override
+  Future<bool> cancelDownload(
+    String keyOrUrl, {
+    bool deletePartial = true,
+  }) async {
+    _ensureInitialized();
+    final String key = _resolveKey(keyOrUrl);
+    final WebDownloadControl? control =
+        _activeControls[key] ?? _activeControls[keyOrUrl];
+    if (control != null) {
+      control.canceled = true;
+      control.deletePartialOnCancel = deletePartial;
+      control.abortAll();
       return true;
+    }
+    if (deletePartial && _partialIndex.containsKey(key)) {
+      await _deletePartialData(key);
     }
     return false;
   }
 
+  /// 列出所有未过期的未完成断点下载记录（按更新时间倒序）。
+  ///
+  /// Lists all non-expired incomplete download checkpoints sorted by `updatedAtMs` descending.
+  ///
+  /// 返回 / Returns:
+  /// 未完成下载记录列表 / List of [CacheIncompleteDownload] records.
+  @override
+  Future<List<CacheIncompleteDownload>> listIncompleteDownloads() async {
+    _ensureInitialized();
+    await _purgeExpiredPartials();
+    final List<CacheIncompleteDownload> list =
+        _partialIndex.values.map((m) => m.toPublic()).toList();
+    list.sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
+    return list;
+  }
+
+  /// 清理所有非进行中的未完成断点数据。
+  ///
+  /// Clears all non-active incomplete download checkpoints and chunk storage.
+  ///
+  /// 返回 / Returns:
+  /// 已清理的断点条目数量 / Number of removed incomplete checkpoints.
+  @override
+  Future<int> clearIncompleteDownloads() async {
+    _ensureInitialized();
+    final List<String> removable = _partialIndex.keys
+        .where(
+          (k) =>
+              !_activeControls.containsKey(k) &&
+              !_inFlightRequests.containsKey(k),
+        )
+        .toList();
+    for (final String key in removable) {
+      await _deletePartialData(key);
+    }
+    return removable.length;
+  }
+
+  /// 离线查询缓存条目元数据而不触发网络请求。
+  ///
+  /// Queries cached entry metadata offline without issuing network requests.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或原始 URL / Cache key or original URL.
+  /// - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  ///
+  /// 返回 / Returns:
+  /// 命中时返回 [CacheEntry]，否则返回 `null` / Matching [CacheEntry] or `null`.
   @override
   Future<CacheEntry?> getFileFromCache(
     String keyOrUrl, {
     bool ignoreExpired = true,
   }) async {
     _ensureInitialized();
-    final key = _resolveKey(keyOrUrl);
-    final entry = _index[key];
+    final String key = _resolveKey(keyOrUrl);
+    final CacheEntry? entry = _index[key];
     if (entry == null) {
       _missCount++;
       return null;
@@ -545,8 +1501,8 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       _missCount++;
       return null;
     }
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final updated = CacheEntry(
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final CacheEntry updated = CacheEntry(
       key: entry.key,
       url: entry.url,
       filePath: _blobUrls[key] ?? entry.filePath,
@@ -569,12 +1525,22 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return updated;
   }
 
+  /// 读取已缓存文件的原始字节数据。
+  ///
+  /// Reads raw cached bytes for [keyOrUrl] from memory or `CacheStorage`.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或原始 URL / Cache key or original URL.
+  /// - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  ///
+  /// 返回 / Returns:
+  /// 命中时返回 [Uint8List]，否则返回 `null` / Cached bytes or `null`.
   @override
   Future<Uint8List?> readCacheBytes(
     String keyOrUrl, {
     bool ignoreExpired = true,
   }) async {
-    final entry = await getFileFromCache(
+    final CacheEntry? entry = await getFileFromCache(
       keyOrUrl,
       ignoreExpired: ignoreExpired,
     );
@@ -582,16 +1548,42 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return _readBrowserCacheBytes(entry.key);
   }
 
+  /// 检查指定键或 URL 是否存在于缓存中。
+  ///
+  /// Checks whether [keyOrUrl] exists in the cache index.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或原始 URL / Cache key or original URL.
+  /// - [ignoreExpired]: 是否忽略已过期条目 / Whether to treat expired entries as absent.
+  ///
+  /// 返回 / Returns:
+  /// 存在且有效时返回 `true` / `true` if present and valid.
   @override
   Future<bool> containsKey(String keyOrUrl, {bool ignoreExpired = true}) async {
     _ensureInitialized();
-    final key = _resolveKey(keyOrUrl);
-    final entry = _index[key];
+    final String key = _resolveKey(keyOrUrl);
+    final CacheEntry? entry = _index[key];
     if (entry == null) return false;
     if (ignoreExpired && entry.isExpired) return false;
     return true;
   }
 
+  /// 将内存字节直接写入浏览器受管缓存。
+  ///
+  /// Stores in-memory [bytes] directly into the managed browser cache.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 唯一缓存键 / Unique cache key.
+  /// - [bytes]: 文件字节数据 / Raw file bytes.
+  /// - [url]: 可选关联 URL / Optional source URL.
+  /// - [fileExtension]: 可选文件扩展名 / Optional file extension.
+  /// - [mimeType]: 可选 MIME 类型 / Optional MIME type.
+  /// - [tag]: 可选分组标签 / Optional category tag.
+  /// - [ttlSeconds]: 可选自定义 TTL（秒）/ Optional custom TTL in seconds.
+  /// - [pinned]: 是否置顶保护 / Whether to pin the entry.
+  ///
+  /// 返回 / Returns:
+  /// 写入后的 [CacheEntry] / Stored [CacheEntry].
   @override
   Future<CacheEntry> putBytes({
     required String key,
@@ -604,13 +1596,13 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     bool pinned = false,
   }) async {
     _ensureInitialized();
-    final resolvedMime = mimeType ?? 'application/octet-stream';
+    final String resolvedMime = mimeType ?? 'application/octet-stream';
     await _putBrowserCacheBytes(key, bytes, resolvedMime);
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final ttl = ttlSeconds ?? _config.defaultTtlSeconds;
-    final checksum = CacheHashUtils.sha256Hex(bytes);
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final int ttl = ttlSeconds ?? _config.defaultTtlSeconds;
+    final String checksum = CacheHashUtils.sha256Hex(bytes);
 
-    final entry = CacheEntry(
+    final CacheEntry entry = CacheEntry(
       key: key,
       url: url ?? 'local://$key',
       filePath:
@@ -626,7 +1618,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       checksumAlgorithm: CacheChecksumAlgorithm.sha256,
       pinned: pinned,
     );
-    final previous = _index[key];
+    final CacheEntry? previous = _index[key];
     if (previous != null) {
       _totalCachedBytes -= previous.sizeBytes;
     }
@@ -640,6 +1632,22 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return entry;
   }
 
+  /// 从指定 Web URI 读取字节并写入受管缓存。
+  ///
+  /// Fetches bytes from [sourceFilePath] and stores them into the managed cache.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 唯一缓存键 / Unique cache key.
+  /// - [sourceFilePath]: 源文件 URI 或 Blob URL / Source URI or Blob URL.
+  /// - [url]: 可选关联 URL / Optional source URL.
+  /// - [fileExtension]: 可选文件扩展名 / Optional file extension.
+  /// - [mimeType]: 可选 MIME 类型 / Optional MIME type.
+  /// - [tag]: 可选分组标签 / Optional category tag.
+  /// - [ttlSeconds]: 可选自定义 TTL（秒）/ Optional custom TTL in seconds.
+  /// - [pinned]: 是否置顶保护 / Whether to pin the entry.
+  ///
+  /// 返回 / Returns:
+  /// 写入后的 [CacheEntry] / Stored [CacheEntry].
   @override
   Future<CacheEntry> putFile({
     required String key,
@@ -651,9 +1659,10 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     int? ttlSeconds,
     bool pinned = false,
   }) async {
-    final response = await web.window.fetch(sourceFilePath.toJS).toDart;
-    final buffer = await response.arrayBuffer().toDart;
-    final bytes = buffer.toDart.asUint8List();
+    final web.Response response =
+        await web.window.fetch(sourceFilePath.toJS).toDart;
+    final JSArrayBuffer buffer = await response.arrayBuffer().toDart;
+    final Uint8List bytes = buffer.toDart.asUint8List();
     return putBytes(
       key: key,
       bytes: bytes,
@@ -666,11 +1675,21 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     );
   }
 
+  /// 更新指定缓存条目的置顶保护状态。
+  ///
+  /// Updates the pinned status of [keyOrUrl].
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或原始 URL / Cache key or original URL.
+  /// - [pinned]: 目标置顶状态 / Target pinned state.
+  ///
+  /// 返回 / Returns:
+  /// 若条目存在并更新成功返回 `true` / `true` if updated.
   @override
   Future<bool> setPinned(String keyOrUrl, {required bool pinned}) async {
     _ensureInitialized();
-    final key = _resolveKey(keyOrUrl);
-    final existing = _index[key];
+    final String key = _resolveKey(keyOrUrl);
+    final CacheEntry? existing = _index[key];
     if (existing == null) return false;
     _index[key] = CacheEntry(
       key: existing.key,
@@ -693,11 +1712,20 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return true;
   }
 
+  /// 从缓存中移除单个条目及其浏览器存储数据。
+  ///
+  /// Removes a single cache entry and its underlying browser storage data.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或原始 URL / Cache key or original URL.
+  ///
+  /// 返回 / Returns:
+  /// 若条目存在并成功移除返回 `true` / `true` if removed.
   @override
   Future<bool> removeFile(String keyOrUrl) async {
     _ensureInitialized();
-    final key = _resolveKey(keyOrUrl);
-    final removed = _index.remove(key);
+    final String key = _resolveKey(keyOrUrl);
+    final CacheEntry? removed = _index.remove(key);
     if (removed == null) return false;
     _totalCachedBytes -= removed.sizeBytes;
     if (_totalCachedBytes < 0) _totalCachedBytes = 0;
@@ -706,15 +1734,24 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return true;
   }
 
+  /// 按分组标签批量删除缓存条目。
+  ///
+  /// Removes all cached entries matching [tag].
+  ///
+  /// 参数 / Parameters:
+  /// - [tag]: 分组标签 / Category tag to purge.
+  ///
+  /// 返回 / Returns:
+  /// 已删除的条目数量 / Number of removed entries.
   @override
   Future<int> removeByTag(String tag) async {
     _ensureInitialized();
-    final keysToRemove = _index.values
+    final List<String> keysToRemove = _index.values
         .where((e) => e.tag == tag)
         .map((e) => e.key)
         .toList();
-    for (final key in keysToRemove) {
-      final removed = _index.remove(key);
+    for (final String key in keysToRemove) {
+      final CacheEntry? removed = _index.remove(key);
       if (removed != null) {
         _totalCachedBytes -= removed.sizeBytes;
       }
@@ -727,15 +1764,22 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return keysToRemove.length;
   }
 
+  /// 清理所有已过期的非置顶缓存条目与过期断点。
+  ///
+  /// Removes all expired unpinned cache entries and expired checkpoints.
+  ///
+  /// 返回 / Returns:
+  /// 已删除的过期缓存条目数 / Number of removed expired entries.
   @override
   Future<int> removeExpired() async {
     _ensureInitialized();
-    final expiredKeys = _index.values
+    await _purgeExpiredPartials();
+    final List<String> expiredKeys = _index.values
         .where((e) => !e.pinned && e.isExpired)
         .map((e) => e.key)
         .toList();
-    for (final key in expiredKeys) {
-      final removed = _index.remove(key);
+    for (final String key in expiredKeys) {
+      final CacheEntry? removed = _index.remove(key);
       if (removed != null) {
         _totalCachedBytes -= removed.sizeBytes;
       }
@@ -749,6 +1793,15 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return expiredKeys.length;
   }
 
+  /// 将缓存裁剪至不超过 [maxBytes] 字节。
+  ///
+  /// Trims the cache down to at most [maxBytes] bytes using the configured policy.
+  ///
+  /// 参数 / Parameters:
+  /// - [maxBytes]: 目标最大字节数 / Target maximum byte budget.
+  ///
+  /// 返回 / Returns:
+  /// 被淘汰的条目数量 / Number of evicted entries.
   @override
   Future<int> trimToSize(int maxBytes) async {
     _ensureInitialized();
@@ -756,17 +1809,16 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   }
 
   Future<int> _enforceQuota({int? targetMaxBytes, String? protectedKey}) async {
-    final maxAllowedBytes = targetMaxBytes ?? _config.maxDiskCacheBytes;
-    final maxAllowedEntries = _config.maxEntries;
+    final int maxAllowedBytes = targetMaxBytes ?? _config.maxDiskCacheBytes;
+    final int maxAllowedEntries = _config.maxEntries;
 
-    // O(1) fast-path check: skip full map scan if within quota
     if (targetMaxBytes == null &&
         _totalCachedBytes <= maxAllowedBytes &&
         _index.length <= maxAllowedEntries) {
       return 0;
     }
 
-    var evicted = await removeExpired();
+    int evicted = await removeExpired();
     if (_config.evictionPolicy == CacheEvictionPolicy.ttlOnly) {
       return evicted;
     }
@@ -776,7 +1828,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       return evicted;
     }
 
-    final candidates = _index.values
+    final List<CacheEntry> candidates = _index.values
         .where((e) => !e.pinned && e.key != protectedKey)
         .toList();
 
@@ -785,7 +1837,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
         case CacheEvictionPolicy.lru:
           return a.lastAccessedAtMs.compareTo(b.lastAccessedAtMs);
         case CacheEvictionPolicy.lfu:
-          final cmp = a.hitCount.compareTo(b.hitCount);
+          final int cmp = a.hitCount.compareTo(b.hitCount);
           return cmp != 0
               ? cmp
               : a.lastAccessedAtMs.compareTo(b.lastAccessedAtMs);
@@ -796,12 +1848,12 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       }
     });
 
-    for (final candidate in candidates) {
+    for (final CacheEntry candidate in candidates) {
       if (_totalCachedBytes <= maxAllowedBytes &&
           _index.length <= maxAllowedEntries) {
         break;
       }
-      final removed = _index.remove(candidate.key);
+      final CacheEntry? removed = _index.remove(candidate.key);
       if (removed != null) {
         _totalCachedBytes -= removed.sizeBytes;
       }
@@ -817,15 +1869,24 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return evicted;
   }
 
+  /// 清空缓存条目，可通过 [includePinned] 控制是否保留置顶条目。
+  ///
+  /// Clears cached entries, optionally preserving pinned entries when [includePinned] is `false`.
+  ///
+  /// 参数 / Parameters:
+  /// - [includePinned]: 是否同时清除置顶条目 / Whether to include pinned entries.
+  ///
+  /// 返回 / Returns:
+  /// 已清除的条目数量 / Number of removed entries.
   @override
   Future<int> clearAll({bool includePinned = true}) async {
     _ensureInitialized();
-    final keysToRemove = _index.values
+    final List<String> keysToRemove = _index.values
         .where((e) => includePinned || !e.pinned)
         .map((e) => e.key)
         .toList();
-    for (final key in keysToRemove) {
-      final removed = _index.remove(key);
+    for (final String key in keysToRemove) {
+      final CacheEntry? removed = _index.remove(key);
       if (removed != null) {
         _totalCachedBytes -= removed.sizeBytes;
       }
@@ -836,13 +1897,23 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return keysToRemove.length;
   }
 
+  /// 列出符合筛选条件的缓存条目，按最近访问时间倒序排列。
+  ///
+  /// Lists cached entries matching [tag] and [includeExpired], sorted by `lastAccessedAtMs` descending.
+  ///
+  /// 参数 / Parameters:
+  /// - [tag]: 可选标签过滤 / Optional tag filter.
+  /// - [includeExpired]: 是否包含已过期条目 / Whether to include expired entries.
+  ///
+  /// 返回 / Returns:
+  /// 缓存条目列表 / List of matching [CacheEntry] objects.
   @override
   Future<List<CacheEntry>> listEntries({
     String? tag,
     bool includeExpired = true,
   }) async {
     _ensureInitialized();
-    final list = _index.values.where((entry) {
+    final List<CacheEntry> list = _index.values.where((entry) {
       if (tag != null && entry.tag != tag) return false;
       if (!includeExpired && entry.isExpired) return false;
       return true;
@@ -851,19 +1922,25 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return list;
   }
 
+  /// 获取当前 Web 缓存存储的聚合统计信息。
+  ///
+  /// Returns aggregated statistics for the Web cache store.
+  ///
+  /// 返回 / Returns:
+  /// 缓存统计对象 [CacheStats] / Aggregated [CacheStats].
   @override
   Future<CacheStats> getStats() async {
     _ensureInitialized();
-    var totalBytes = 0;
-    var expiredCount = 0;
-    var pinnedCount = 0;
-    final bytesByTag = <String, int>{};
+    int totalBytes = 0;
+    int expiredCount = 0;
+    int pinnedCount = 0;
+    final Map<String, int> bytesByTag = <String, int>{};
 
-    for (final entry in _index.values) {
+    for (final CacheEntry entry in _index.values) {
       totalBytes += entry.sizeBytes;
       if (entry.isExpired) expiredCount++;
       if (entry.pinned) pinnedCount++;
-      final tagKey = (entry.tag == null || entry.tag!.isEmpty)
+      final String tagKey = (entry.tag == null || entry.tag!.isEmpty)
           ? 'untagged'
           : entry.tag!;
       bytesByTag[tagKey] = (bytesByTag[tagKey] ?? 0) + entry.sizeBytes;
@@ -883,6 +1960,12 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     );
   }
 
+  /// 返回 Web 宿主平台的缓存能力描述。
+  ///
+  /// Returns capability metadata describing the Web platform backend.
+  ///
+  /// 返回 / Returns:
+  /// 平台能力对象 [CachePlatformCapabilities] / Platform capabilities descriptor.
   @override
   Future<CachePlatformCapabilities> getCapabilities() async {
     return CachePlatformCapabilities(
@@ -891,8 +1974,11 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       supportsConditionalHttpRevalidation: true,
       supportsNativeCryptoHash: true,
       supportsLowDiskSpaceNotifications: false,
-      storageMechanism: 'Browser CacheStorage API (window.caches) + Object URLs + Debounced localStorage Index',
+      storageMechanism:
+          'Browser CacheStorage API (window.caches) + Concurrent Range Fetch + Partial Bucket Checkpoints + Object URLs',
       defaultCacheRootPath: 'CacheStorage://${_config.cacheSubdirectory}',
+      supportsChunkedDownload: true,
+      supportsResumableDownload: true,
     );
   }
 }

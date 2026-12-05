@@ -15,6 +15,14 @@ set(PLUGIN_NAME "xue_hua_navite_cache_manager_plugin")
 list(APPEND PLUGIN_SOURCES
   "messages.g.cc"
   "messages.g.h"
+  "src/cache_types.cc"
+  "src/cache_types.h"
+  "src/cache_utils.cc"
+  "src/cache_utils.h"
+  "src/cache_storage_index.cc"
+  "src/cache_storage_index.h"
+  "src/chunked_download_engine.cc"
+  "src/chunked_download_engine.h"
   "xue_hua_navite_cache_manager_plugin.cc"
 )
 

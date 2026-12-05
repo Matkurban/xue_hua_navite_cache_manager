@@ -246,8 +246,35 @@ class FullMockCacheBackend implements CacheBackend {
     return list;
   }
 
+  final Map<String, CacheIncompleteDownload> incompleteStore =
+      <String, CacheIncompleteDownload>{};
+  bool lastDeletePartial = true;
+
   @override
-  Future<bool> cancelDownload(String keyOrUrl) async => true;
+  Future<bool> cancelDownload(
+    String keyOrUrl, {
+    bool deletePartial = true,
+  }) async {
+    lastDeletePartial = deletePartial;
+    if (deletePartial) {
+      incompleteStore.remove(keyOrUrl);
+    }
+    return true;
+  }
+
+  @override
+  Future<bool> pauseDownload(String keyOrUrl) async => true;
+
+  @override
+  Future<List<CacheIncompleteDownload>> listIncompleteDownloads() async =>
+      incompleteStore.values.toList();
+
+  @override
+  Future<int> clearIncompleteDownloads() async {
+    final count = incompleteStore.length;
+    incompleteStore.clear();
+    return count;
+  }
 
   @override
   Future<CacheEntry?> getFileFromCache(
@@ -548,6 +575,10 @@ class _FakePigeonHostApi implements CacheHostApi {
       source: WireCacheResultSource.revalidated,
       httpStatusCode: 304,
       elapsedMs: 12,
+      usedChunkedDownload: true,
+      resumedFromPartial: false,
+      chunkCount: 4,
+      threadsUsed: 3,
     );
   }
 
@@ -561,10 +592,20 @@ class _FakePigeonHostApi implements CacheHostApi {
   }
 
   @override
-  Future<bool> cancelDownload(String keyOrUrl) async {
+  Future<bool> cancelDownload(String keyOrUrl, bool deletePartial) async {
     lastCanceled = keyOrUrl;
     return true;
   }
+
+  @override
+  Future<bool> pauseDownload(String keyOrUrl) async => true;
+
+  @override
+  Future<List<WireCacheIncompleteDownload>> listIncompleteDownloads() async =>
+      const <WireCacheIncompleteDownload>[];
+
+  @override
+  Future<int> clearIncompleteDownloads() async => 0;
 
   @override
   Future<WireCacheEntry?> getFileFromCache(
@@ -665,6 +706,8 @@ class _FakePigeonHostApi implements CacheHostApi {
       supportsLowDiskSpaceNotifications: false,
       storageMechanism: 'Pigeon Host',
       defaultCacheRootPath: 'C:/cache',
+      supportsChunkedDownload: true,
+      supportsResumableDownload: true,
     );
   }
 }
@@ -739,6 +782,10 @@ void main() {
     expect(await backend.clearAll(includePinned: false), 6);
     expect(fakeHost.lastIncludePinned, isFalse);
 
+    expect(await backend.pauseDownload('custom_wire'), isTrue);
+    expect(await backend.listIncompleteDownloads(), isEmpty);
+    expect(await backend.clearIncompleteDownloads(), 0);
+
     final progress = PigeonCacheBackend.fromWireProgressEvent(
       WireCacheProgressEvent(
         key: 'k1',
@@ -748,6 +795,12 @@ void main() {
         totalBytes: 200,
         filePath: null,
         errorMessage: null,
+        speedBytesPerSecond: 102400,
+        activeThreads: 3,
+        completedChunks: 1,
+        totalChunks: 4,
+        isChunked: true,
+        isResumed: false,
       ),
     );
     expect(progress.state, CacheTransferState.inProgress);

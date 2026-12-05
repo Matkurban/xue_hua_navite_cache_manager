@@ -8,6 +8,11 @@
 
 ## 核心特性
 
+- **全 6 端多线程分片下载与断点续传引擎（v1.4.0）**：
+  - **零额外 RTT 首片 Range 探测**：通过 `GET` + `Range: bytes=0-(threshold-1)` + `Accept-Encoding: identity` 探测；小文件 1 RTT 直下零额外开销，大文件自动拆分并唤醒多线程并发拉取（默认 `chunkDownloadThreads = 3`）。
+  - **磁盘断点续传与生命周期控制**：提供 `pauseDownload(keyOrUrl)`、`resumeDownload(request)`、`cancelDownload(keyOrUrl, {bool deletePartial = true})`、`listIncompleteDownloads()`、`clearIncompleteDownloads()`，暂停或进程重启后自动从 `<key>.partial` 恢复。
+  - **`If-Range` 变更检测、指数退避重试与 64 KB 流式校验**：远端文件变化时自动重启下载，单分片支持指数退避重试，全局连接池（`maxTotalDownloadConnections`）防止 FD 耗尽，全 5 端原生支持 64 KB 流式 MD5/SHA-256 校验。
+  - **实时速率与分片可观测性**：`CacheProgressEvent` 实时输出 `speedBytesPerSecond`、`activeThreads`、`completedChunks`、`totalChunks`、`isChunked` 与 `isResumed`。
 - **零卡顿 `CachedNetworkImage` 与 `CachedNetworkImageProvider`**：
   - **Flutter `ImageCache` 内存同步直出**：命中 Flutter 内存位图缓存时（`wasSynchronouslyLoaded == true`）自动跳过淡入动画，0ms 同步渲染，彻底杜绝列表上下滑动时的闪烁。
   - **Engine IO 线程零字节拷贝解码**：在原生端通过 `ui.ImmutableBuffer.fromFilePath` 直接在引擎 IO 线程读取磁盘缓存并硬件解码，避免将数 MB 的图片字节数组通过 FFI/JNI/平台通道拷贝回 Dart UI 线程。
@@ -15,14 +20,14 @@
 - **支持 10,000+ 海量条目的高吞吐索引引擎**：
   - 默认 `maxEntries = 20000`，采用 `O(1)` 内存哈希表 + 实时累加字节计数器（`totalCachedBytes`）+ **600ms 防抖异步后台刷盘（Debounced Async Flush）** + **50ms 进度流节流**，无需引入笨重的 SQLite FFI 动态库即可在六端实现万级条目的微秒级命中与非阻塞持久化。
 - **六端原生级底层实现**：
-  - **Android**：基于 `HttpURLConnection` + `MessageDigest`（`MD5` / `SHA-256`）+ `Context.getCacheDir()` 临时文件原子重命名落盘。
-  - **iOS**：基于 `URLSession` + Apple `CryptoKit` + `NSCachesDirectory`，自动设置 `NSURLIsExcludedFromBackupKey = true` 避免占用用户 iCloud 备份空间。
-  - **macOS**：基于 `URLSession` + Apple `CryptoKit` + `~/Library/Caches/<BundleID>/`。
-  - **Windows**：基于原生 `WinHTTP` + Windows `BCrypt`（`MD5` / `SHA-256`）+ `%LOCALAPPDATA%\Temp\`。
-  - **Linux**：基于 GLib `GChecksum`（`MD5` / `SHA-256`）+ `XDG_CACHE_HOME` (`g_get_user_cache_dir()`) + `curl` 传输。
-  - **Web**：基于浏览器原生 `CacheStorage` API (`window.caches`) + `fetch()` (`AbortController`) + `Blob` Object URL + 防抖 `localStorage` 元数据索引。
+  - **Android**：基于 `HttpURLConnection` + `FileChannel` 定位写入 + 流式 `MessageDigest`（`MD5` / `SHA-256`）+ `Context.getCacheDir()`。
+  - **iOS**：基于 `URLSession` + POSIX `pwrite` + 流式 Apple `CryptoKit` + `NSCachesDirectory`（自动 `NSURLIsExcludedFromBackupKey = true`）。
+  - **macOS**：基于 `URLSession` + POSIX `pwrite` + 流式 Apple `CryptoKit` + `~/Library/Caches/<BundleID>/`。
+  - **Windows**：基于流式 `WinHTTP` + 分线程 `SetFilePointerEx`/`WriteFile` + 流式 `BCrypt`（`MD5` / `SHA-256`）。
+  - **Linux**：基于 `g_spawn_async_with_pipes` 异步 `curl` 管道 + POSIX `pwrite` + `SIGTERM` 毫秒级暂停/取消 + 流式 GLib `GChecksum`。
+  - **Web**：基于浏览器原生 `CacheStorage` API (`window.caches`) + `fetch()` (`AbortController`) + 分片缓存与断点恢复 + 防抖 `localStorage` 元数据索引。
 - **智能 HTTP 304 协商缓存**：自动保存响应头中的 `ETag` 与 `Last-Modified`，在过期或强制刷新时自动携带 `If-None-Match` 与 `If-Modified-Since`，若服务端返回 `304 Not Modified` 则直接续期本地文件，大幅节省带宽。
-- **离线容错回退（Stale Cache Fallback）**：开启 `fallbackToCacheOnError: true`（默认开启）时，若设备断网或远端服务器异常，会自动回退返回本地已缓存的历史文件。
+- **离线容错回退（Stale Cache Fallback）**：开启 `fallbackToCacheOnError: true`（默认开启）时，若设备断网或远端服务器异常，会自动回退返回本地已缓存的历史文件（`PAUSED` 与 `CANCELED` 绝不误触发回退）。
 - **内置 AI 编码助手 Skill**：遵循 [Dart Package Skills](https://dart.dev/tools/pub/package-skills) 规范，在 `skills/xue-hua-navite-cache-manager/SKILL.md` 内置标准使用技能，支持通过 `dart run skills@ get` 一键安装。
 
 ## 环境与平台要求
@@ -31,11 +36,11 @@
 | :--- | :--- | :--- |
 | **Dart SDK** | `^3.13.0` | `ffi`, `jni`, `objective_c`, `web: ^1.1.2` |
 | **Flutter** | `>=3.47.0` | Pigeon Native Interop (FFI / JNI) + 桌面端 Platform Channels, `flutter_web_plugins` |
-| **Android** | API 24+ (Android 7.0+) | `HttpURLConnection`, `MessageDigest`, `Context.cacheDir` |
-| **iOS** | iOS 15.0+ | `URLSession`, `CryptoKit`, `FileManager (.cachesDirectory)` |
-| **macOS** | macOS 12.0+ | `URLSession`, `CryptoKit`, `FileManager (.cachesDirectory)` |
-| **Windows** | Windows 10+ | `WinHTTP`, `BCrypt`, `SHGetKnownFolderPath` |
-| **Linux** | GLib 2.56+ / GTK 3 | `GLib`, `GChecksum`, `curl` |
+| **Android** | API 24+ (Android 7.0+) | `HttpURLConnection`, `FileChannel`, `MessageDigest`, `Context.cacheDir` |
+| **iOS** | iOS 15.0+ | `URLSession`, POSIX `pwrite`, `CryptoKit`, `FileManager (.cachesDirectory)` |
+| **macOS** | macOS 12.0+ | `URLSession`, POSIX `pwrite`, `CryptoKit`, `FileManager (.cachesDirectory)` |
+| **Windows** | Windows 10+ | `WinHTTP`, `WriteFile`, `BCrypt`, `SHGetKnownFolderPath` |
+| **Linux** | GLib 2.56+ / GTK 3 | `GLib`, `g_spawn_async_with_pipes`, `pwrite`, `GChecksum`, `curl` |
 | **Web** | 现代主流浏览器 | `window.caches` (`CacheStorage`), `fetch`, `URL.createObjectURL` |
 
 ## 集成与各端配置
@@ -44,7 +49,7 @@
 
 ```yaml
 dependencies:
-  xue_hua_navite_cache_manager: ^1.3.2
+  xue_hua_navite_cache_manager: ^1.4.0
 ```
 
 ### Android 配置

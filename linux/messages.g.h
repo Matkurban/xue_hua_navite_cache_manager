@@ -11,9 +11,15 @@ G_BEGIN_DECLS
 /**
  * XueHuaCacheWireCacheChecksumAlgorithm:
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_CHECKSUM_ALGORITHM_NONE:
+ * 不执行校验和验证 / No checksum verification.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_CHECKSUM_ALGORITHM_MD5:
+ * MD5 摘要校验 / 128-bit MD5 digest verification.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_CHECKSUM_ALGORITHM_SHA256:
+ * SHA-256 摘要校验 / 256-bit SHA-256 digest verification.
  *
+ * 传输层校验和算法枚举。
+ *
+ * Wire enum for file integrity checksum algorithms.
  */
 typedef enum {
   XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_CHECKSUM_ALGORITHM_NONE = 0,
@@ -24,10 +30,17 @@ typedef enum {
 /**
  * XueHuaCacheWireCacheEvictionPolicy:
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_EVICTION_POLICY_LRU:
+ * 最近最少使用 / Least Recently Used.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_EVICTION_POLICY_LFU:
+ * 最少使用频率 / Least Frequently Used.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_EVICTION_POLICY_FIFO:
+ * 先进先出 / First In, First Out.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_EVICTION_POLICY_TTL_ONLY:
+ * 仅清理过期条目 / Evict expired entries only.
  *
+ * 传输层缓存淘汰策略枚举。
+ *
+ * Wire enum for disk cache eviction policies.
  */
 typedef enum {
   XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_EVICTION_POLICY_LRU = 0,
@@ -39,10 +52,17 @@ typedef enum {
 /**
  * XueHuaCacheWireCacheResultSource:
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_CACHE_HIT:
+ * 本地缓存直接命中 / Direct local cache hit.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_REVALIDATED:
+ * HTTP 304 条件重校验命中 / Revalidated via HTTP 304 Not Modified.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_NETWORK_DOWNLOAD:
+ * 全新网络下载 / Fresh network download.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_STALE_CACHE_FALLBACK:
+ * 网络失败后回退过期缓存 / Fallback to stale cache after network error.
  *
+ * 传输层缓存拉取结果来源枚举。
+ *
+ * Wire enum describing the origin of a resolved cache fetch result.
  */
 typedef enum {
   XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_CACHE_HIT = 0,
@@ -54,25 +74,40 @@ typedef enum {
 /**
  * XueHuaCacheWireCacheTransferState:
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_STARTED:
+ * 已启动 / Download started.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_IN_PROGRESS:
+ * 传输进行中 / Download in progress.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CACHE_HIT:
+ * 缓存命中或 304 重校验完成 / Cache hit or 304 revalidated.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_COMPLETED:
+ * 下载并提交完成 / Download completed and committed.
+ * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED:
+ * 已暂停并保留断点 / Download paused with checkpoint preserved.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CANCELED:
+ * 已取消 / Download canceled.
  * XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_FAILED:
+ * 下载或校验失败 / Download or checksum verification failed.
  *
+ * 传输层下载进度事件状态枚举。
+ *
+ * Wire enum describing the lifecycle state of a download progress event.
  */
 typedef enum {
   XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_STARTED = 0,
   XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_IN_PROGRESS = 1,
   XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CACHE_HIT = 2,
   XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_COMPLETED = 3,
-  XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CANCELED = 4,
-  XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_FAILED = 5
+  XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED = 4,
+  XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CANCELED = 5,
+  XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_FAILED = 6
 } XueHuaCacheWireCacheTransferState;
 
 /**
  * XueHuaCacheWireCacheManagerConfig:
  *
+ * 传输层全局缓存配置消息。
+ *
+ * Wire message carrying global cache manager configuration.
  */
 
 G_DECLARE_FINAL_TYPE(XueHuaCacheWireCacheManagerConfig, xue_hua_cache_wire_cache_manager_config, XUE_HUA_CACHE, WIRE_CACHE_MANAGER_CONFIG, GObject)
@@ -90,18 +125,27 @@ G_DECLARE_FINAL_TYPE(XueHuaCacheWireCacheManagerConfig, xue_hua_cache_wire_cache
  * default_headers: field in this object.
  * respect_http_cache_headers: field in this object.
  * auto_trim_on_write: field in this object.
+ * enable_chunked_download: field in this object.
+ * chunk_download_threads: field in this object.
+ * min_chunked_download_bytes: field in this object.
+ * chunk_size_bytes: field in this object.
+ * enable_resumable_download: field in this object.
+ * max_chunk_retries: field in this object.
+ * chunk_retry_delay_ms: field in this object.
+ * incomplete_download_ttl_seconds: field in this object.
+ * max_total_download_connections: field in this object.
  *
  * Creates a new #WireCacheManagerConfig object.
  *
  * Returns: a new #XueHuaCacheWireCacheManagerConfig
  */
-XueHuaCacheWireCacheManagerConfig* xue_hua_cache_wire_cache_manager_config_new(int64_t max_disk_cache_bytes, int64_t max_entries, int64_t default_ttl_seconds, XueHuaCacheWireCacheEvictionPolicy eviction_policy, const gchar* cache_subdirectory, int64_t max_concurrent_downloads, int64_t connect_timeout_ms, int64_t read_timeout_ms, FlValue* default_headers, gboolean respect_http_cache_headers, gboolean auto_trim_on_write);
+XueHuaCacheWireCacheManagerConfig* xue_hua_cache_wire_cache_manager_config_new(int64_t max_disk_cache_bytes, int64_t max_entries, int64_t default_ttl_seconds, XueHuaCacheWireCacheEvictionPolicy eviction_policy, const gchar* cache_subdirectory, int64_t max_concurrent_downloads, int64_t connect_timeout_ms, int64_t read_timeout_ms, FlValue* default_headers, gboolean respect_http_cache_headers, gboolean auto_trim_on_write, gboolean enable_chunked_download, int64_t chunk_download_threads, int64_t min_chunked_download_bytes, int64_t chunk_size_bytes, gboolean enable_resumable_download, int64_t max_chunk_retries, int64_t chunk_retry_delay_ms, int64_t incomplete_download_ttl_seconds, int64_t max_total_download_connections);
 
 /**
  * xue_hua_cache_wire_cache_manager_config_get_max_disk_cache_bytes
  * @object: a #XueHuaCacheWireCacheManagerConfig.
  *
- * Gets the value of the maxDiskCacheBytes field of @object.
+ * 最大磁盘缓存字节数 / Maximum disk cache bytes.
  *
  * Returns: the field value.
  */
@@ -111,7 +155,7 @@ int64_t xue_hua_cache_wire_cache_manager_config_get_max_disk_cache_bytes(XueHuaC
  * xue_hua_cache_wire_cache_manager_config_get_max_entries
  * @object: a #XueHuaCacheWireCacheManagerConfig.
  *
- * Gets the value of the maxEntries field of @object.
+ * 最大缓存条目数 / Maximum cached entries.
  *
  * Returns: the field value.
  */
@@ -121,7 +165,7 @@ int64_t xue_hua_cache_wire_cache_manager_config_get_max_entries(XueHuaCacheWireC
  * xue_hua_cache_wire_cache_manager_config_get_default_ttl_seconds
  * @object: a #XueHuaCacheWireCacheManagerConfig.
  *
- * Gets the value of the defaultTtlSeconds field of @object.
+ * 默认 TTL（秒）/ Default TTL in seconds.
  *
  * Returns: the field value.
  */
@@ -131,7 +175,7 @@ int64_t xue_hua_cache_wire_cache_manager_config_get_default_ttl_seconds(XueHuaCa
  * xue_hua_cache_wire_cache_manager_config_get_eviction_policy
  * @object: a #XueHuaCacheWireCacheManagerConfig.
  *
- * Gets the value of the evictionPolicy field of @object.
+ * 淘汰策略 / Eviction policy.
  *
  * Returns: the field value.
  */
@@ -141,7 +185,7 @@ XueHuaCacheWireCacheEvictionPolicy xue_hua_cache_wire_cache_manager_config_get_e
  * xue_hua_cache_wire_cache_manager_config_get_cache_subdirectory
  * @object: a #XueHuaCacheWireCacheManagerConfig.
  *
- * Gets the value of the cacheSubdirectory field of @object.
+ * 缓存子目录名 / Cache subdirectory name.
  *
  * Returns: the field value.
  */
@@ -151,7 +195,7 @@ const gchar* xue_hua_cache_wire_cache_manager_config_get_cache_subdirectory(XueH
  * xue_hua_cache_wire_cache_manager_config_get_max_concurrent_downloads
  * @object: a #XueHuaCacheWireCacheManagerConfig.
  *
- * Gets the value of the maxConcurrentDownloads field of @object.
+ * 最大并发文件下载数 / Maximum concurrent file downloads.
  *
  * Returns: the field value.
  */
@@ -161,7 +205,7 @@ int64_t xue_hua_cache_wire_cache_manager_config_get_max_concurrent_downloads(Xue
  * xue_hua_cache_wire_cache_manager_config_get_connect_timeout_ms
  * @object: a #XueHuaCacheWireCacheManagerConfig.
  *
- * Gets the value of the connectTimeoutMs field of @object.
+ * 连接超时（毫秒）/ Connect timeout in ms.
  *
  * Returns: the field value.
  */
@@ -171,7 +215,7 @@ int64_t xue_hua_cache_wire_cache_manager_config_get_connect_timeout_ms(XueHuaCac
  * xue_hua_cache_wire_cache_manager_config_get_read_timeout_ms
  * @object: a #XueHuaCacheWireCacheManagerConfig.
  *
- * Gets the value of the readTimeoutMs field of @object.
+ * 读取超时（毫秒）/ Read timeout in ms.
  *
  * Returns: the field value.
  */
@@ -181,7 +225,7 @@ int64_t xue_hua_cache_wire_cache_manager_config_get_read_timeout_ms(XueHuaCacheW
  * xue_hua_cache_wire_cache_manager_config_get_default_headers
  * @object: a #XueHuaCacheWireCacheManagerConfig.
  *
- * Gets the value of the defaultHeaders field of @object.
+ * 默认请求头 / Default HTTP headers.
  *
  * Returns: the field value.
  */
@@ -191,7 +235,7 @@ FlValue* xue_hua_cache_wire_cache_manager_config_get_default_headers(XueHuaCache
  * xue_hua_cache_wire_cache_manager_config_get_respect_http_cache_headers
  * @object: a #XueHuaCacheWireCacheManagerConfig.
  *
- * Gets the value of the respectHttpCacheHeaders field of @object.
+ * 是否遵循 HTTP 缓存头 / Whether to respect HTTP cache headers.
  *
  * Returns: the field value.
  */
@@ -201,11 +245,101 @@ gboolean xue_hua_cache_wire_cache_manager_config_get_respect_http_cache_headers(
  * xue_hua_cache_wire_cache_manager_config_get_auto_trim_on_write
  * @object: a #XueHuaCacheWireCacheManagerConfig.
  *
- * Gets the value of the autoTrimOnWrite field of @object.
+ * 写入后是否自动裁剪 / Whether to auto-trim on write.
  *
  * Returns: the field value.
  */
 gboolean xue_hua_cache_wire_cache_manager_config_get_auto_trim_on_write(XueHuaCacheWireCacheManagerConfig* object);
+
+/**
+ * xue_hua_cache_wire_cache_manager_config_get_enable_chunked_download
+ * @object: a #XueHuaCacheWireCacheManagerConfig.
+ *
+ * 是否默认启用多线程分片下载 / Whether to enable chunked download by default.
+ *
+ * Returns: the field value.
+ */
+gboolean xue_hua_cache_wire_cache_manager_config_get_enable_chunked_download(XueHuaCacheWireCacheManagerConfig* object);
+
+/**
+ * xue_hua_cache_wire_cache_manager_config_get_chunk_download_threads
+ * @object: a #XueHuaCacheWireCacheManagerConfig.
+ *
+ * 单文件分片并发线程数 / Concurrent threads per chunked download.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_manager_config_get_chunk_download_threads(XueHuaCacheWireCacheManagerConfig* object);
+
+/**
+ * xue_hua_cache_wire_cache_manager_config_get_min_chunked_download_bytes
+ * @object: a #XueHuaCacheWireCacheManagerConfig.
+ *
+ * 启用分片下载的最小文件体积阈值（字节）/ Minimum file size threshold for chunked download.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_manager_config_get_min_chunked_download_bytes(XueHuaCacheWireCacheManagerConfig* object);
+
+/**
+ * xue_hua_cache_wire_cache_manager_config_get_chunk_size_bytes
+ * @object: a #XueHuaCacheWireCacheManagerConfig.
+ *
+ * 单个分片的目标大小（字节）/ Target size per chunk in bytes.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_manager_config_get_chunk_size_bytes(XueHuaCacheWireCacheManagerConfig* object);
+
+/**
+ * xue_hua_cache_wire_cache_manager_config_get_enable_resumable_download
+ * @object: a #XueHuaCacheWireCacheManagerConfig.
+ *
+ * 是否启用磁盘断点续传 / Whether to enable disk-backed resumable downloads.
+ *
+ * Returns: the field value.
+ */
+gboolean xue_hua_cache_wire_cache_manager_config_get_enable_resumable_download(XueHuaCacheWireCacheManagerConfig* object);
+
+/**
+ * xue_hua_cache_wire_cache_manager_config_get_max_chunk_retries
+ * @object: a #XueHuaCacheWireCacheManagerConfig.
+ *
+ * 单分片最大重试次数 / Max retries per chunk.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_manager_config_get_max_chunk_retries(XueHuaCacheWireCacheManagerConfig* object);
+
+/**
+ * xue_hua_cache_wire_cache_manager_config_get_chunk_retry_delay_ms
+ * @object: a #XueHuaCacheWireCacheManagerConfig.
+ *
+ * 分片重试基础延迟（毫秒）/ Base chunk retry delay in ms.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_manager_config_get_chunk_retry_delay_ms(XueHuaCacheWireCacheManagerConfig* object);
+
+/**
+ * xue_hua_cache_wire_cache_manager_config_get_incomplete_download_ttl_seconds
+ * @object: a #XueHuaCacheWireCacheManagerConfig.
+ *
+ * 未完成断点临时文件保留时长（秒）/ Retention TTL in seconds for incomplete checkpoints.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_manager_config_get_incomplete_download_ttl_seconds(XueHuaCacheWireCacheManagerConfig* object);
+
+/**
+ * xue_hua_cache_wire_cache_manager_config_get_max_total_download_connections
+ * @object: a #XueHuaCacheWireCacheManagerConfig.
+ *
+ * 全局同时活跃下载/分片 HTTP 连接总数上限 / Global limit on active download/chunk HTTP connections.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_manager_config_get_max_total_download_connections(XueHuaCacheWireCacheManagerConfig* object);
 
 /**
  * xue_hua_cache_wire_cache_manager_config_equals:
@@ -241,6 +375,9 @@ gchar* xue_hua_cache_wire_cache_manager_config_to_string(XueHuaCacheWireCacheMan
 /**
  * XueHuaCacheWireCacheRequest:
  *
+ * 传输层单次下载请求消息。
+ *
+ * Wire message representing a single file download request.
  */
 
 G_DECLARE_FINAL_TYPE(XueHuaCacheWireCacheRequest, xue_hua_cache_wire_cache_request, XUE_HUA_CACHE, WIRE_CACHE_REQUEST, GObject)
@@ -258,18 +395,22 @@ G_DECLARE_FINAL_TYPE(XueHuaCacheWireCacheRequest, xue_hua_cache_wire_cache_reque
  * pinned: field in this object.
  * checksum_algorithm: field in this object.
  * expected_checksum: field in this object.
+ * enable_chunked_download: field in this object.
+ * chunk_download_threads: field in this object.
+ * chunk_size_bytes: field in this object.
+ * enable_resumable_download: field in this object.
  *
  * Creates a new #WireCacheRequest object.
  *
  * Returns: a new #XueHuaCacheWireCacheRequest
  */
-XueHuaCacheWireCacheRequest* xue_hua_cache_wire_cache_request_new(const gchar* url, const gchar* custom_key, const gchar* tag, const gchar* file_extension, FlValue* headers, int64_t* ttl_seconds, gboolean force_refresh, gboolean fallback_to_cache_on_error, gboolean pinned, XueHuaCacheWireCacheChecksumAlgorithm checksum_algorithm, const gchar* expected_checksum);
+XueHuaCacheWireCacheRequest* xue_hua_cache_wire_cache_request_new(const gchar* url, const gchar* custom_key, const gchar* tag, const gchar* file_extension, FlValue* headers, int64_t* ttl_seconds, gboolean force_refresh, gboolean fallback_to_cache_on_error, gboolean pinned, XueHuaCacheWireCacheChecksumAlgorithm checksum_algorithm, const gchar* expected_checksum, gboolean* enable_chunked_download, int64_t* chunk_download_threads, int64_t* chunk_size_bytes, gboolean* enable_resumable_download);
 
 /**
  * xue_hua_cache_wire_cache_request_get_url
  * @object: a #XueHuaCacheWireCacheRequest.
  *
- * Gets the value of the url field of @object.
+ * 远程下载 URL / Remote download URL.
  *
  * Returns: the field value.
  */
@@ -279,7 +420,7 @@ const gchar* xue_hua_cache_wire_cache_request_get_url(XueHuaCacheWireCacheReques
  * xue_hua_cache_wire_cache_request_get_custom_key
  * @object: a #XueHuaCacheWireCacheRequest.
  *
- * Gets the value of the customKey field of @object.
+ * 可选自定义缓存键 / Optional custom cache key.
  *
  * Returns: the field value.
  */
@@ -289,7 +430,7 @@ const gchar* xue_hua_cache_wire_cache_request_get_custom_key(XueHuaCacheWireCach
  * xue_hua_cache_wire_cache_request_get_tag
  * @object: a #XueHuaCacheWireCacheRequest.
  *
- * Gets the value of the tag field of @object.
+ * 可选分组标签 / Optional category tag.
  *
  * Returns: the field value.
  */
@@ -299,7 +440,7 @@ const gchar* xue_hua_cache_wire_cache_request_get_tag(XueHuaCacheWireCacheReques
  * xue_hua_cache_wire_cache_request_get_file_extension
  * @object: a #XueHuaCacheWireCacheRequest.
  *
- * Gets the value of the fileExtension field of @object.
+ * 可选文件扩展名 / Optional file extension.
  *
  * Returns: the field value.
  */
@@ -309,7 +450,7 @@ const gchar* xue_hua_cache_wire_cache_request_get_file_extension(XueHuaCacheWire
  * xue_hua_cache_wire_cache_request_get_headers
  * @object: a #XueHuaCacheWireCacheRequest.
  *
- * Gets the value of the headers field of @object.
+ * 请求级 HTTP 头 / Request-specific HTTP headers.
  *
  * Returns: the field value.
  */
@@ -319,7 +460,7 @@ FlValue* xue_hua_cache_wire_cache_request_get_headers(XueHuaCacheWireCacheReques
  * xue_hua_cache_wire_cache_request_get_ttl_seconds
  * @object: a #XueHuaCacheWireCacheRequest.
  *
- * Gets the value of the ttlSeconds field of @object.
+ * 可选 TTL（秒）/ Optional TTL in seconds.
  *
  * Returns: the field value.
  */
@@ -329,7 +470,7 @@ int64_t* xue_hua_cache_wire_cache_request_get_ttl_seconds(XueHuaCacheWireCacheRe
  * xue_hua_cache_wire_cache_request_get_force_refresh
  * @object: a #XueHuaCacheWireCacheRequest.
  *
- * Gets the value of the forceRefresh field of @object.
+ * 是否强制刷新 / Whether to force refresh.
  *
  * Returns: the field value.
  */
@@ -339,7 +480,7 @@ gboolean xue_hua_cache_wire_cache_request_get_force_refresh(XueHuaCacheWireCache
  * xue_hua_cache_wire_cache_request_get_fallback_to_cache_on_error
  * @object: a #XueHuaCacheWireCacheRequest.
  *
- * Gets the value of the fallbackToCacheOnError field of @object.
+ * 失败时是否回退过期缓存 / Whether to fall back to stale cache on error.
  *
  * Returns: the field value.
  */
@@ -349,7 +490,7 @@ gboolean xue_hua_cache_wire_cache_request_get_fallback_to_cache_on_error(XueHuaC
  * xue_hua_cache_wire_cache_request_get_pinned
  * @object: a #XueHuaCacheWireCacheRequest.
  *
- * Gets the value of the pinned field of @object.
+ * 是否置顶 / Whether to pin the entry.
  *
  * Returns: the field value.
  */
@@ -359,7 +500,7 @@ gboolean xue_hua_cache_wire_cache_request_get_pinned(XueHuaCacheWireCacheRequest
  * xue_hua_cache_wire_cache_request_get_checksum_algorithm
  * @object: a #XueHuaCacheWireCacheRequest.
  *
- * Gets the value of the checksumAlgorithm field of @object.
+ * 校验和算法 / Checksum algorithm.
  *
  * Returns: the field value.
  */
@@ -369,11 +510,51 @@ XueHuaCacheWireCacheChecksumAlgorithm xue_hua_cache_wire_cache_request_get_check
  * xue_hua_cache_wire_cache_request_get_expected_checksum
  * @object: a #XueHuaCacheWireCacheRequest.
  *
- * Gets the value of the expectedChecksum field of @object.
+ * 期望校验摘要 / Expected checksum digest.
  *
  * Returns: the field value.
  */
 const gchar* xue_hua_cache_wire_cache_request_get_expected_checksum(XueHuaCacheWireCacheRequest* object);
+
+/**
+ * xue_hua_cache_wire_cache_request_get_enable_chunked_download
+ * @object: a #XueHuaCacheWireCacheRequest.
+ *
+ * 可选单请求级分片下载开关 / Optional per-request chunked download override.
+ *
+ * Returns: the field value.
+ */
+gboolean* xue_hua_cache_wire_cache_request_get_enable_chunked_download(XueHuaCacheWireCacheRequest* object);
+
+/**
+ * xue_hua_cache_wire_cache_request_get_chunk_download_threads
+ * @object: a #XueHuaCacheWireCacheRequest.
+ *
+ * 可选单请求级分片并发线程数 / Optional per-request chunk download thread count.
+ *
+ * Returns: the field value.
+ */
+int64_t* xue_hua_cache_wire_cache_request_get_chunk_download_threads(XueHuaCacheWireCacheRequest* object);
+
+/**
+ * xue_hua_cache_wire_cache_request_get_chunk_size_bytes
+ * @object: a #XueHuaCacheWireCacheRequest.
+ *
+ * 可选单请求级分片大小（字节）/ Optional per-request target chunk size in bytes.
+ *
+ * Returns: the field value.
+ */
+int64_t* xue_hua_cache_wire_cache_request_get_chunk_size_bytes(XueHuaCacheWireCacheRequest* object);
+
+/**
+ * xue_hua_cache_wire_cache_request_get_enable_resumable_download
+ * @object: a #XueHuaCacheWireCacheRequest.
+ *
+ * 可选单请求级断点续传开关 / Optional per-request resumable download override.
+ *
+ * Returns: the field value.
+ */
+gboolean* xue_hua_cache_wire_cache_request_get_enable_resumable_download(XueHuaCacheWireCacheRequest* object);
 
 /**
  * xue_hua_cache_wire_cache_request_equals:
@@ -409,6 +590,9 @@ gchar* xue_hua_cache_wire_cache_request_to_string(XueHuaCacheWireCacheRequest* o
 /**
  * XueHuaCacheWireCacheEntry:
  *
+ * 传输层缓存条目元数据消息。
+ *
+ * Wire message representing metadata of a cached entry.
  */
 
 G_DECLARE_FINAL_TYPE(XueHuaCacheWireCacheEntry, xue_hua_cache_wire_cache_entry, XUE_HUA_CACHE, WIRE_CACHE_ENTRY, GObject)
@@ -441,7 +625,7 @@ XueHuaCacheWireCacheEntry* xue_hua_cache_wire_cache_entry_new(const gchar* key, 
  * xue_hua_cache_wire_cache_entry_get_key
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the key field of @object.
+ * 缓存键 / Cache key.
  *
  * Returns: the field value.
  */
@@ -451,7 +635,7 @@ const gchar* xue_hua_cache_wire_cache_entry_get_key(XueHuaCacheWireCacheEntry* o
  * xue_hua_cache_wire_cache_entry_get_url
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the url field of @object.
+ * 原始 URL / Source URL.
  *
  * Returns: the field value.
  */
@@ -461,7 +645,7 @@ const gchar* xue_hua_cache_wire_cache_entry_get_url(XueHuaCacheWireCacheEntry* o
  * xue_hua_cache_wire_cache_entry_get_file_path
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the filePath field of @object.
+ * 本地文件路径 / Local file path.
  *
  * Returns: the field value.
  */
@@ -471,7 +655,7 @@ const gchar* xue_hua_cache_wire_cache_entry_get_file_path(XueHuaCacheWireCacheEn
  * xue_hua_cache_wire_cache_entry_get_size_bytes
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the sizeBytes field of @object.
+ * 文件字节数 / File size in bytes.
  *
  * Returns: the field value.
  */
@@ -481,7 +665,7 @@ int64_t xue_hua_cache_wire_cache_entry_get_size_bytes(XueHuaCacheWireCacheEntry*
  * xue_hua_cache_wire_cache_entry_get_created_at_ms
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the createdAtMs field of @object.
+ * 创建时间戳（毫秒）/ Creation timestamp in ms.
  *
  * Returns: the field value.
  */
@@ -491,7 +675,7 @@ int64_t xue_hua_cache_wire_cache_entry_get_created_at_ms(XueHuaCacheWireCacheEnt
  * xue_hua_cache_wire_cache_entry_get_last_accessed_at_ms
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the lastAccessedAtMs field of @object.
+ * 最近访问时间戳（毫秒）/ Last access timestamp in ms.
  *
  * Returns: the field value.
  */
@@ -501,7 +685,7 @@ int64_t xue_hua_cache_wire_cache_entry_get_last_accessed_at_ms(XueHuaCacheWireCa
  * xue_hua_cache_wire_cache_entry_get_expires_at_ms
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the expiresAtMs field of @object.
+ * 过期时间戳（毫秒）/ Expiration timestamp in ms.
  *
  * Returns: the field value.
  */
@@ -511,7 +695,7 @@ int64_t xue_hua_cache_wire_cache_entry_get_expires_at_ms(XueHuaCacheWireCacheEnt
  * xue_hua_cache_wire_cache_entry_get_hit_count
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the hitCount field of @object.
+ * 命中次数 / Hit count.
  *
  * Returns: the field value.
  */
@@ -521,7 +705,7 @@ int64_t xue_hua_cache_wire_cache_entry_get_hit_count(XueHuaCacheWireCacheEntry* 
  * xue_hua_cache_wire_cache_entry_get_tag
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the tag field of @object.
+ * 可选分组标签 / Optional tag.
  *
  * Returns: the field value.
  */
@@ -531,7 +715,7 @@ const gchar* xue_hua_cache_wire_cache_entry_get_tag(XueHuaCacheWireCacheEntry* o
  * xue_hua_cache_wire_cache_entry_get_mime_type
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the mimeType field of @object.
+ * 可选 MIME 类型 / Optional MIME type.
  *
  * Returns: the field value.
  */
@@ -541,7 +725,7 @@ const gchar* xue_hua_cache_wire_cache_entry_get_mime_type(XueHuaCacheWireCacheEn
  * xue_hua_cache_wire_cache_entry_get_e_tag
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the eTag field of @object.
+ * 可选 ETag / Optional HTTP ETag.
  *
  * Returns: the field value.
  */
@@ -551,7 +735,7 @@ const gchar* xue_hua_cache_wire_cache_entry_get_e_tag(XueHuaCacheWireCacheEntry*
  * xue_hua_cache_wire_cache_entry_get_last_modified
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the lastModified field of @object.
+ * 可选 Last-Modified / Optional HTTP Last-Modified.
  *
  * Returns: the field value.
  */
@@ -561,7 +745,7 @@ const gchar* xue_hua_cache_wire_cache_entry_get_last_modified(XueHuaCacheWireCac
  * xue_hua_cache_wire_cache_entry_get_checksum
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the checksum field of @object.
+ * 可选校验摘要 / Optional checksum digest.
  *
  * Returns: the field value.
  */
@@ -571,7 +755,7 @@ const gchar* xue_hua_cache_wire_cache_entry_get_checksum(XueHuaCacheWireCacheEnt
  * xue_hua_cache_wire_cache_entry_get_checksum_algorithm
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the checksumAlgorithm field of @object.
+ * 校验和算法 / Checksum algorithm.
  *
  * Returns: the field value.
  */
@@ -581,7 +765,7 @@ XueHuaCacheWireCacheChecksumAlgorithm xue_hua_cache_wire_cache_entry_get_checksu
  * xue_hua_cache_wire_cache_entry_get_pinned
  * @object: a #XueHuaCacheWireCacheEntry.
  *
- * Gets the value of the pinned field of @object.
+ * 是否置顶 / Whether pinned.
  *
  * Returns: the field value.
  */
@@ -621,6 +805,9 @@ gchar* xue_hua_cache_wire_cache_entry_to_string(XueHuaCacheWireCacheEntry* objec
 /**
  * XueHuaCacheWireCacheFetchResult:
  *
+ * 传输层下载结果消息。
+ *
+ * Wire message representing the outcome of a download/cache fetch operation.
  */
 
 G_DECLARE_FINAL_TYPE(XueHuaCacheWireCacheFetchResult, xue_hua_cache_wire_cache_fetch_result, XUE_HUA_CACHE, WIRE_CACHE_FETCH_RESULT, GObject)
@@ -631,18 +818,22 @@ G_DECLARE_FINAL_TYPE(XueHuaCacheWireCacheFetchResult, xue_hua_cache_wire_cache_f
  * source: field in this object.
  * http_status_code: field in this object.
  * elapsed_ms: field in this object.
+ * used_chunked_download: field in this object.
+ * resumed_from_partial: field in this object.
+ * chunk_count: field in this object.
+ * threads_used: field in this object.
  *
  * Creates a new #WireCacheFetchResult object.
  *
  * Returns: a new #XueHuaCacheWireCacheFetchResult
  */
-XueHuaCacheWireCacheFetchResult* xue_hua_cache_wire_cache_fetch_result_new(XueHuaCacheWireCacheEntry* entry, XueHuaCacheWireCacheResultSource source, int64_t* http_status_code, int64_t elapsed_ms);
+XueHuaCacheWireCacheFetchResult* xue_hua_cache_wire_cache_fetch_result_new(XueHuaCacheWireCacheEntry* entry, XueHuaCacheWireCacheResultSource source, int64_t* http_status_code, int64_t elapsed_ms, gboolean used_chunked_download, gboolean resumed_from_partial, int64_t chunk_count, int64_t threads_used);
 
 /**
  * xue_hua_cache_wire_cache_fetch_result_get_entry
  * @object: a #XueHuaCacheWireCacheFetchResult.
  *
- * Gets the value of the entry field of @object.
+ * 缓存条目元数据 / Cached entry metadata.
  *
  * Returns: the field value.
  */
@@ -652,7 +843,7 @@ XueHuaCacheWireCacheEntry* xue_hua_cache_wire_cache_fetch_result_get_entry(XueHu
  * xue_hua_cache_wire_cache_fetch_result_get_source
  * @object: a #XueHuaCacheWireCacheFetchResult.
  *
- * Gets the value of the source field of @object.
+ * 结果来源 / Result source.
  *
  * Returns: the field value.
  */
@@ -662,7 +853,7 @@ XueHuaCacheWireCacheResultSource xue_hua_cache_wire_cache_fetch_result_get_sourc
  * xue_hua_cache_wire_cache_fetch_result_get_http_status_code
  * @object: a #XueHuaCacheWireCacheFetchResult.
  *
- * Gets the value of the httpStatusCode field of @object.
+ * 可选 HTTP 状态码 / Optional HTTP status code.
  *
  * Returns: the field value.
  */
@@ -672,11 +863,51 @@ int64_t* xue_hua_cache_wire_cache_fetch_result_get_http_status_code(XueHuaCacheW
  * xue_hua_cache_wire_cache_fetch_result_get_elapsed_ms
  * @object: a #XueHuaCacheWireCacheFetchResult.
  *
- * Gets the value of the elapsedMs field of @object.
+ * 总耗时（毫秒）/ Elapsed duration in ms.
  *
  * Returns: the field value.
  */
 int64_t xue_hua_cache_wire_cache_fetch_result_get_elapsed_ms(XueHuaCacheWireCacheFetchResult* object);
+
+/**
+ * xue_hua_cache_wire_cache_fetch_result_get_used_chunked_download
+ * @object: a #XueHuaCacheWireCacheFetchResult.
+ *
+ * 是否实际使用了多线程分片下载 / Whether multi-threaded chunked download was used.
+ *
+ * Returns: the field value.
+ */
+gboolean xue_hua_cache_wire_cache_fetch_result_get_used_chunked_download(XueHuaCacheWireCacheFetchResult* object);
+
+/**
+ * xue_hua_cache_wire_cache_fetch_result_get_resumed_from_partial
+ * @object: a #XueHuaCacheWireCacheFetchResult.
+ *
+ * 是否从磁盘断点续传恢复 / Whether resumed from a disk checkpoint.
+ *
+ * Returns: the field value.
+ */
+gboolean xue_hua_cache_wire_cache_fetch_result_get_resumed_from_partial(XueHuaCacheWireCacheFetchResult* object);
+
+/**
+ * xue_hua_cache_wire_cache_fetch_result_get_chunk_count
+ * @object: a #XueHuaCacheWireCacheFetchResult.
+ *
+ * 实际下载分片总数 / Total number of chunks downloaded.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_fetch_result_get_chunk_count(XueHuaCacheWireCacheFetchResult* object);
+
+/**
+ * xue_hua_cache_wire_cache_fetch_result_get_threads_used
+ * @object: a #XueHuaCacheWireCacheFetchResult.
+ *
+ * 实际使用的最大并发线程数 / Maximum concurrent threads used.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_fetch_result_get_threads_used(XueHuaCacheWireCacheFetchResult* object);
 
 /**
  * xue_hua_cache_wire_cache_fetch_result_equals:
@@ -712,6 +943,9 @@ gchar* xue_hua_cache_wire_cache_fetch_result_to_string(XueHuaCacheWireCacheFetch
 /**
  * XueHuaCacheWireCacheProgressEvent:
  *
+ * 传输层实时进度事件消息。
+ *
+ * Wire message representing a real-time download progress event.
  */
 
 G_DECLARE_FINAL_TYPE(XueHuaCacheWireCacheProgressEvent, xue_hua_cache_wire_cache_progress_event, XUE_HUA_CACHE, WIRE_CACHE_PROGRESS_EVENT, GObject)
@@ -725,18 +959,24 @@ G_DECLARE_FINAL_TYPE(XueHuaCacheWireCacheProgressEvent, xue_hua_cache_wire_cache
  * total_bytes: field in this object.
  * file_path: field in this object.
  * error_message: field in this object.
+ * speed_bytes_per_second: field in this object.
+ * active_threads: field in this object.
+ * completed_chunks: field in this object.
+ * total_chunks: field in this object.
+ * is_chunked: field in this object.
+ * is_resumed: field in this object.
  *
  * Creates a new #WireCacheProgressEvent object.
  *
  * Returns: a new #XueHuaCacheWireCacheProgressEvent
  */
-XueHuaCacheWireCacheProgressEvent* xue_hua_cache_wire_cache_progress_event_new(const gchar* key, const gchar* url, XueHuaCacheWireCacheTransferState state, int64_t bytes_received, int64_t total_bytes, const gchar* file_path, const gchar* error_message);
+XueHuaCacheWireCacheProgressEvent* xue_hua_cache_wire_cache_progress_event_new(const gchar* key, const gchar* url, XueHuaCacheWireCacheTransferState state, int64_t bytes_received, int64_t total_bytes, const gchar* file_path, const gchar* error_message, int64_t speed_bytes_per_second, int64_t active_threads, int64_t completed_chunks, int64_t total_chunks, gboolean is_chunked, gboolean is_resumed);
 
 /**
  * xue_hua_cache_wire_cache_progress_event_get_key
  * @object: a #XueHuaCacheWireCacheProgressEvent.
  *
- * Gets the value of the key field of @object.
+ * 缓存键 / Cache key.
  *
  * Returns: the field value.
  */
@@ -746,7 +986,7 @@ const gchar* xue_hua_cache_wire_cache_progress_event_get_key(XueHuaCacheWireCach
  * xue_hua_cache_wire_cache_progress_event_get_url
  * @object: a #XueHuaCacheWireCacheProgressEvent.
  *
- * Gets the value of the url field of @object.
+ * 源 URL / Source URL.
  *
  * Returns: the field value.
  */
@@ -756,7 +996,7 @@ const gchar* xue_hua_cache_wire_cache_progress_event_get_url(XueHuaCacheWireCach
  * xue_hua_cache_wire_cache_progress_event_get_state
  * @object: a #XueHuaCacheWireCacheProgressEvent.
  *
- * Gets the value of the state field of @object.
+ * 传输状态 / Transfer state.
  *
  * Returns: the field value.
  */
@@ -766,7 +1006,7 @@ XueHuaCacheWireCacheTransferState xue_hua_cache_wire_cache_progress_event_get_st
  * xue_hua_cache_wire_cache_progress_event_get_bytes_received
  * @object: a #XueHuaCacheWireCacheProgressEvent.
  *
- * Gets the value of the bytesReceived field of @object.
+ * 已接收字节数 / Cumulative bytes received.
  *
  * Returns: the field value.
  */
@@ -776,7 +1016,7 @@ int64_t xue_hua_cache_wire_cache_progress_event_get_bytes_received(XueHuaCacheWi
  * xue_hua_cache_wire_cache_progress_event_get_total_bytes
  * @object: a #XueHuaCacheWireCacheProgressEvent.
  *
- * Gets the value of the totalBytes field of @object.
+ * 总字节数 / Expected total bytes.
  *
  * Returns: the field value.
  */
@@ -786,7 +1026,7 @@ int64_t xue_hua_cache_wire_cache_progress_event_get_total_bytes(XueHuaCacheWireC
  * xue_hua_cache_wire_cache_progress_event_get_file_path
  * @object: a #XueHuaCacheWireCacheProgressEvent.
  *
- * Gets the value of the filePath field of @object.
+ * 可选文件路径 / Optional file path.
  *
  * Returns: the field value.
  */
@@ -796,11 +1036,71 @@ const gchar* xue_hua_cache_wire_cache_progress_event_get_file_path(XueHuaCacheWi
  * xue_hua_cache_wire_cache_progress_event_get_error_message
  * @object: a #XueHuaCacheWireCacheProgressEvent.
  *
- * Gets the value of the errorMessage field of @object.
+ * 可选错误消息 / Optional error message.
  *
  * Returns: the field value.
  */
 const gchar* xue_hua_cache_wire_cache_progress_event_get_error_message(XueHuaCacheWireCacheProgressEvent* object);
+
+/**
+ * xue_hua_cache_wire_cache_progress_event_get_speed_bytes_per_second
+ * @object: a #XueHuaCacheWireCacheProgressEvent.
+ *
+ * 实时下载速率（字节/秒）/ Real-time speed in bytes per second.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_progress_event_get_speed_bytes_per_second(XueHuaCacheWireCacheProgressEvent* object);
+
+/**
+ * xue_hua_cache_wire_cache_progress_event_get_active_threads
+ * @object: a #XueHuaCacheWireCacheProgressEvent.
+ *
+ * 当前活跃线程数 / Active chunk threads.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_progress_event_get_active_threads(XueHuaCacheWireCacheProgressEvent* object);
+
+/**
+ * xue_hua_cache_wire_cache_progress_event_get_completed_chunks
+ * @object: a #XueHuaCacheWireCacheProgressEvent.
+ *
+ * 已完成分片数 / Completed chunks.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_progress_event_get_completed_chunks(XueHuaCacheWireCacheProgressEvent* object);
+
+/**
+ * xue_hua_cache_wire_cache_progress_event_get_total_chunks
+ * @object: a #XueHuaCacheWireCacheProgressEvent.
+ *
+ * 总分片数 / Total chunks.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_progress_event_get_total_chunks(XueHuaCacheWireCacheProgressEvent* object);
+
+/**
+ * xue_hua_cache_wire_cache_progress_event_get_is_chunked
+ * @object: a #XueHuaCacheWireCacheProgressEvent.
+ *
+ * 是否处于分片模式 / Whether chunked mode is active.
+ *
+ * Returns: the field value.
+ */
+gboolean xue_hua_cache_wire_cache_progress_event_get_is_chunked(XueHuaCacheWireCacheProgressEvent* object);
+
+/**
+ * xue_hua_cache_wire_cache_progress_event_get_is_resumed
+ * @object: a #XueHuaCacheWireCacheProgressEvent.
+ *
+ * 是否从历史断点恢复 / Whether resumed from checkpoint.
+ *
+ * Returns: the field value.
+ */
+gboolean xue_hua_cache_wire_cache_progress_event_get_is_resumed(XueHuaCacheWireCacheProgressEvent* object);
 
 /**
  * xue_hua_cache_wire_cache_progress_event_equals:
@@ -834,8 +1134,171 @@ guint xue_hua_cache_wire_cache_progress_event_hash(XueHuaCacheWireCacheProgressE
 gchar* xue_hua_cache_wire_cache_progress_event_to_string(XueHuaCacheWireCacheProgressEvent* object);
 
 /**
+ * XueHuaCacheWireCacheIncompleteDownload:
+ *
+ * 传输层未完成断点下载记录消息。
+ *
+ * Wire message representing an incomplete download checkpoint on disk.
+ */
+
+G_DECLARE_FINAL_TYPE(XueHuaCacheWireCacheIncompleteDownload, xue_hua_cache_wire_cache_incomplete_download, XUE_HUA_CACHE, WIRE_CACHE_INCOMPLETE_DOWNLOAD, GObject)
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_new:
+ * key: field in this object.
+ * url: field in this object.
+ * total_bytes: field in this object.
+ * downloaded_bytes: field in this object.
+ * total_chunks: field in this object.
+ * completed_chunks: field in this object.
+ * e_tag: field in this object.
+ * last_modified: field in this object.
+ * updated_at_ms: field in this object.
+ * expires_at_ms: field in this object.
+ *
+ * Creates a new #WireCacheIncompleteDownload object.
+ *
+ * Returns: a new #XueHuaCacheWireCacheIncompleteDownload
+ */
+XueHuaCacheWireCacheIncompleteDownload* xue_hua_cache_wire_cache_incomplete_download_new(const gchar* key, const gchar* url, int64_t total_bytes, int64_t downloaded_bytes, int64_t total_chunks, int64_t completed_chunks, const gchar* e_tag, const gchar* last_modified, int64_t updated_at_ms, int64_t expires_at_ms);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_get_key
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * 缓存键 / Cache key.
+ *
+ * Returns: the field value.
+ */
+const gchar* xue_hua_cache_wire_cache_incomplete_download_get_key(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_get_url
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * 原始 URL / Source URL.
+ *
+ * Returns: the field value.
+ */
+const gchar* xue_hua_cache_wire_cache_incomplete_download_get_url(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_get_total_bytes
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * 文件总字节数 / Total file size in bytes.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_total_bytes(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_get_downloaded_bytes
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * 已落盘字节数 / Persisted bytes so far.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_downloaded_bytes(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_get_total_chunks
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * 总分片数 / Total chunk count.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_total_chunks(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_get_completed_chunks
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * 已完成分片数 / Completed chunk count.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_completed_chunks(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_get_e_tag
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * 可选 ETag / Optional HTTP ETag.
+ *
+ * Returns: the field value.
+ */
+const gchar* xue_hua_cache_wire_cache_incomplete_download_get_e_tag(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_get_last_modified
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * 可选 Last-Modified / Optional HTTP Last-Modified.
+ *
+ * Returns: the field value.
+ */
+const gchar* xue_hua_cache_wire_cache_incomplete_download_get_last_modified(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_get_updated_at_ms
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * 最后更新时间戳（毫秒）/ Last updated timestamp in ms.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_updated_at_ms(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_get_expires_at_ms
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * 过期时间戳（毫秒）/ Expiration timestamp in ms.
+ *
+ * Returns: the field value.
+ */
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_expires_at_ms(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_equals:
+ * @a: a #XueHuaCacheWireCacheIncompleteDownload.
+ * @b: another #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * Checks if two #XueHuaCacheWireCacheIncompleteDownload objects are equal.
+ *
+ * Returns: TRUE if @a and @b are equal.
+ */
+gboolean xue_hua_cache_wire_cache_incomplete_download_equals(XueHuaCacheWireCacheIncompleteDownload* a, XueHuaCacheWireCacheIncompleteDownload* b);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_hash:
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * Calculates a hash code for a #XueHuaCacheWireCacheIncompleteDownload object.
+ *
+ * Returns: the hash code.
+ */
+guint xue_hua_cache_wire_cache_incomplete_download_hash(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
+ * xue_hua_cache_wire_cache_incomplete_download_to_string:
+ * @object: a #XueHuaCacheWireCacheIncompleteDownload.
+ *
+ * Returns a string representation of a #XueHuaCacheWireCacheIncompleteDownload object.
+ *
+ * Returns: (transfer full): a new string, free with g_free().
+ */
+gchar* xue_hua_cache_wire_cache_incomplete_download_to_string(XueHuaCacheWireCacheIncompleteDownload* object);
+
+/**
  * XueHuaCacheWireCacheStats:
  *
+ * 传输层缓存统计信息消息。
+ *
+ * Wire message carrying aggregated cache statistics.
  */
 
 G_DECLARE_FINAL_TYPE(XueHuaCacheWireCacheStats, xue_hua_cache_wire_cache_stats, XUE_HUA_CACHE, WIRE_CACHE_STATS, GObject)
@@ -863,7 +1326,7 @@ XueHuaCacheWireCacheStats* xue_hua_cache_wire_cache_stats_new(int64_t total_entr
  * xue_hua_cache_wire_cache_stats_get_total_entries
  * @object: a #XueHuaCacheWireCacheStats.
  *
- * Gets the value of the totalEntries field of @object.
+ * 总条目数 / Total entries.
  *
  * Returns: the field value.
  */
@@ -873,7 +1336,7 @@ int64_t xue_hua_cache_wire_cache_stats_get_total_entries(XueHuaCacheWireCacheSta
  * xue_hua_cache_wire_cache_stats_get_total_bytes
  * @object: a #XueHuaCacheWireCacheStats.
  *
- * Gets the value of the totalBytes field of @object.
+ * 总字节数 / Total bytes.
  *
  * Returns: the field value.
  */
@@ -883,7 +1346,7 @@ int64_t xue_hua_cache_wire_cache_stats_get_total_bytes(XueHuaCacheWireCacheStats
  * xue_hua_cache_wire_cache_stats_get_expired_entries
  * @object: a #XueHuaCacheWireCacheStats.
  *
- * Gets the value of the expiredEntries field of @object.
+ * 过期条目数 / Expired entries.
  *
  * Returns: the field value.
  */
@@ -893,7 +1356,7 @@ int64_t xue_hua_cache_wire_cache_stats_get_expired_entries(XueHuaCacheWireCacheS
  * xue_hua_cache_wire_cache_stats_get_pinned_entries
  * @object: a #XueHuaCacheWireCacheStats.
  *
- * Gets the value of the pinnedEntries field of @object.
+ * 置顶条目数 / Pinned entries.
  *
  * Returns: the field value.
  */
@@ -903,7 +1366,7 @@ int64_t xue_hua_cache_wire_cache_stats_get_pinned_entries(XueHuaCacheWireCacheSt
  * xue_hua_cache_wire_cache_stats_get_max_disk_cache_bytes
  * @object: a #XueHuaCacheWireCacheStats.
  *
- * Gets the value of the maxDiskCacheBytes field of @object.
+ * 最大磁盘配额字节数 / Max disk cache quota bytes.
  *
  * Returns: the field value.
  */
@@ -913,7 +1376,7 @@ int64_t xue_hua_cache_wire_cache_stats_get_max_disk_cache_bytes(XueHuaCacheWireC
  * xue_hua_cache_wire_cache_stats_get_cache_directory_path
  * @object: a #XueHuaCacheWireCacheStats.
  *
- * Gets the value of the cacheDirectoryPath field of @object.
+ * 缓存目录路径 / Cache directory path.
  *
  * Returns: the field value.
  */
@@ -923,7 +1386,7 @@ const gchar* xue_hua_cache_wire_cache_stats_get_cache_directory_path(XueHuaCache
  * xue_hua_cache_wire_cache_stats_get_hit_count
  * @object: a #XueHuaCacheWireCacheStats.
  *
- * Gets the value of the hitCount field of @object.
+ * 累计命中次数 / Cumulative hits.
  *
  * Returns: the field value.
  */
@@ -933,7 +1396,7 @@ int64_t xue_hua_cache_wire_cache_stats_get_hit_count(XueHuaCacheWireCacheStats* 
  * xue_hua_cache_wire_cache_stats_get_miss_count
  * @object: a #XueHuaCacheWireCacheStats.
  *
- * Gets the value of the missCount field of @object.
+ * 累计未命中次数 / Cumulative misses.
  *
  * Returns: the field value.
  */
@@ -943,7 +1406,7 @@ int64_t xue_hua_cache_wire_cache_stats_get_miss_count(XueHuaCacheWireCacheStats*
  * xue_hua_cache_wire_cache_stats_get_eviction_count
  * @object: a #XueHuaCacheWireCacheStats.
  *
- * Gets the value of the evictionCount field of @object.
+ * 累计淘汰次数 / Cumulative evictions.
  *
  * Returns: the field value.
  */
@@ -953,7 +1416,7 @@ int64_t xue_hua_cache_wire_cache_stats_get_eviction_count(XueHuaCacheWireCacheSt
  * xue_hua_cache_wire_cache_stats_get_bytes_by_tag
  * @object: a #XueHuaCacheWireCacheStats.
  *
- * Gets the value of the bytesByTag field of @object.
+ * 分标签字节分布 / Bytes grouped by tag.
  *
  * Returns: the field value.
  */
@@ -993,6 +1456,9 @@ gchar* xue_hua_cache_wire_cache_stats_to_string(XueHuaCacheWireCacheStats* objec
 /**
  * XueHuaCacheWireCachePlatformCapabilities:
  *
+ * 传输层宿主平台能力消息。
+ *
+ * Wire message describing host platform caching capabilities.
  */
 
 G_DECLARE_FINAL_TYPE(XueHuaCacheWireCachePlatformCapabilities, xue_hua_cache_wire_cache_platform_capabilities, XUE_HUA_CACHE, WIRE_CACHE_PLATFORM_CAPABILITIES, GObject)
@@ -1006,18 +1472,20 @@ G_DECLARE_FINAL_TYPE(XueHuaCacheWireCachePlatformCapabilities, xue_hua_cache_wir
  * supports_low_disk_space_notifications: field in this object.
  * storage_mechanism: field in this object.
  * default_cache_root_path: field in this object.
+ * supports_chunked_download: field in this object.
+ * supports_resumable_download: field in this object.
  *
  * Creates a new #WireCachePlatformCapabilities object.
  *
  * Returns: a new #XueHuaCacheWireCachePlatformCapabilities
  */
-XueHuaCacheWireCachePlatformCapabilities* xue_hua_cache_wire_cache_platform_capabilities_new(const gchar* platform_name, gboolean supports_file_system_paths, gboolean supports_conditional_http_revalidation, gboolean supports_native_crypto_hash, gboolean supports_low_disk_space_notifications, const gchar* storage_mechanism, const gchar* default_cache_root_path);
+XueHuaCacheWireCachePlatformCapabilities* xue_hua_cache_wire_cache_platform_capabilities_new(const gchar* platform_name, gboolean supports_file_system_paths, gboolean supports_conditional_http_revalidation, gboolean supports_native_crypto_hash, gboolean supports_low_disk_space_notifications, const gchar* storage_mechanism, const gchar* default_cache_root_path, gboolean supports_chunked_download, gboolean supports_resumable_download);
 
 /**
  * xue_hua_cache_wire_cache_platform_capabilities_get_platform_name
  * @object: a #XueHuaCacheWireCachePlatformCapabilities.
  *
- * Gets the value of the platformName field of @object.
+ * 平台名称 / Platform name.
  *
  * Returns: the field value.
  */
@@ -1027,7 +1495,7 @@ const gchar* xue_hua_cache_wire_cache_platform_capabilities_get_platform_name(Xu
  * xue_hua_cache_wire_cache_platform_capabilities_get_supports_file_system_paths
  * @object: a #XueHuaCacheWireCachePlatformCapabilities.
  *
- * Gets the value of the supportsFileSystemPaths field of @object.
+ * 是否支持文件系统路径 / Whether filesystem paths are supported.
  *
  * Returns: the field value.
  */
@@ -1037,7 +1505,7 @@ gboolean xue_hua_cache_wire_cache_platform_capabilities_get_supports_file_system
  * xue_hua_cache_wire_cache_platform_capabilities_get_supports_conditional_http_revalidation
  * @object: a #XueHuaCacheWireCachePlatformCapabilities.
  *
- * Gets the value of the supportsConditionalHttpRevalidation field of @object.
+ * 是否支持 HTTP 304 条件重校验 / Whether conditional HTTP revalidation is supported.
  *
  * Returns: the field value.
  */
@@ -1047,7 +1515,7 @@ gboolean xue_hua_cache_wire_cache_platform_capabilities_get_supports_conditional
  * xue_hua_cache_wire_cache_platform_capabilities_get_supports_native_crypto_hash
  * @object: a #XueHuaCacheWireCachePlatformCapabilities.
  *
- * Gets the value of the supportsNativeCryptoHash field of @object.
+ * 是否支持原生加密哈希 / Whether native crypto hashing is supported.
  *
  * Returns: the field value.
  */
@@ -1057,7 +1525,7 @@ gboolean xue_hua_cache_wire_cache_platform_capabilities_get_supports_native_cryp
  * xue_hua_cache_wire_cache_platform_capabilities_get_supports_low_disk_space_notifications
  * @object: a #XueHuaCacheWireCachePlatformCapabilities.
  *
- * Gets the value of the supportsLowDiskSpaceNotifications field of @object.
+ * 是否支持低空间自动清理 / Whether low-disk-space eviction notifications are supported.
  *
  * Returns: the field value.
  */
@@ -1067,7 +1535,7 @@ gboolean xue_hua_cache_wire_cache_platform_capabilities_get_supports_low_disk_sp
  * xue_hua_cache_wire_cache_platform_capabilities_get_storage_mechanism
  * @object: a #XueHuaCacheWireCachePlatformCapabilities.
  *
- * Gets the value of the storageMechanism field of @object.
+ * 底层存储机制描述 / Storage mechanism description.
  *
  * Returns: the field value.
  */
@@ -1077,11 +1545,31 @@ const gchar* xue_hua_cache_wire_cache_platform_capabilities_get_storage_mechanis
  * xue_hua_cache_wire_cache_platform_capabilities_get_default_cache_root_path
  * @object: a #XueHuaCacheWireCachePlatformCapabilities.
  *
- * Gets the value of the defaultCacheRootPath field of @object.
+ * 默认缓存根路径 / Default cache root path.
  *
  * Returns: the field value.
  */
 const gchar* xue_hua_cache_wire_cache_platform_capabilities_get_default_cache_root_path(XueHuaCacheWireCachePlatformCapabilities* object);
+
+/**
+ * xue_hua_cache_wire_cache_platform_capabilities_get_supports_chunked_download
+ * @object: a #XueHuaCacheWireCachePlatformCapabilities.
+ *
+ * 是否支持多线程分片下载 / Whether multi-threaded chunked download is supported.
+ *
+ * Returns: the field value.
+ */
+gboolean xue_hua_cache_wire_cache_platform_capabilities_get_supports_chunked_download(XueHuaCacheWireCachePlatformCapabilities* object);
+
+/**
+ * xue_hua_cache_wire_cache_platform_capabilities_get_supports_resumable_download
+ * @object: a #XueHuaCacheWireCachePlatformCapabilities.
+ *
+ * 是否支持断点续传 / Whether resumable download is supported.
+ *
+ * Returns: the field value.
+ */
+gboolean xue_hua_cache_wire_cache_platform_capabilities_get_supports_resumable_download(XueHuaCacheWireCachePlatformCapabilities* object);
 
 /**
  * xue_hua_cache_wire_cache_platform_capabilities_equals:
@@ -1132,6 +1620,7 @@ extern const int xue_hua_cache_wire_cache_request_type_id;
 extern const int xue_hua_cache_wire_cache_entry_type_id;
 extern const int xue_hua_cache_wire_cache_fetch_result_type_id;
 extern const int xue_hua_cache_wire_cache_progress_event_type_id;
+extern const int xue_hua_cache_wire_cache_incomplete_download_type_id;
 extern const int xue_hua_cache_wire_cache_stats_type_id;
 extern const int xue_hua_cache_wire_cache_platform_capabilities_type_id;
 
@@ -1161,6 +1650,29 @@ XueHuaCacheCacheHostApiCancelDownloadResponse* xue_hua_cache_cache_host_api_canc
  * Returns: a new #XueHuaCacheCacheHostApiCancelDownloadResponse
  */
 XueHuaCacheCacheHostApiCancelDownloadResponse* xue_hua_cache_cache_host_api_cancel_download_response_new_error(const gchar* code, const gchar* message, FlValue* details);
+
+G_DECLARE_FINAL_TYPE(XueHuaCacheCacheHostApiPauseDownloadResponse, xue_hua_cache_cache_host_api_pause_download_response, XUE_HUA_CACHE, CACHE_HOST_API_PAUSE_DOWNLOAD_RESPONSE, GObject)
+
+/**
+ * xue_hua_cache_cache_host_api_pause_download_response_new:
+ *
+ * Creates a new response to CacheHostApi.pauseDownload.
+ *
+ * Returns: a new #XueHuaCacheCacheHostApiPauseDownloadResponse
+ */
+XueHuaCacheCacheHostApiPauseDownloadResponse* xue_hua_cache_cache_host_api_pause_download_response_new(gboolean return_value);
+
+/**
+ * xue_hua_cache_cache_host_api_pause_download_response_new_error:
+ * @code: error code.
+ * @message: error message.
+ * @details: (allow-none): error details or %NULL.
+ *
+ * Creates a new error response to CacheHostApi.pauseDownload.
+ *
+ * Returns: a new #XueHuaCacheCacheHostApiPauseDownloadResponse
+ */
+XueHuaCacheCacheHostApiPauseDownloadResponse* xue_hua_cache_cache_host_api_pause_download_response_new_error(const gchar* code, const gchar* message, FlValue* details);
 
 G_DECLARE_FINAL_TYPE(XueHuaCacheCacheHostApiGetCapabilitiesResponse, xue_hua_cache_cache_host_api_get_capabilities_response, XUE_HUA_CACHE, CACHE_HOST_API_GET_CAPABILITIES_RESPONSE, GObject)
 
@@ -1194,7 +1706,10 @@ typedef struct {
   void (*configure)(XueHuaCacheWireCacheManagerConfig* config, XueHuaCacheCacheHostApiResponseHandle* response_handle, gpointer user_data);
   void (*download_file)(XueHuaCacheWireCacheRequest* request, XueHuaCacheCacheHostApiResponseHandle* response_handle, gpointer user_data);
   void (*prefetch_all)(FlValue* requests, XueHuaCacheCacheHostApiResponseHandle* response_handle, gpointer user_data);
-  XueHuaCacheCacheHostApiCancelDownloadResponse* (*cancel_download)(const gchar* key_or_url, gpointer user_data);
+  XueHuaCacheCacheHostApiCancelDownloadResponse* (*cancel_download)(const gchar* key_or_url, gboolean delete_partial, gpointer user_data);
+  XueHuaCacheCacheHostApiPauseDownloadResponse* (*pause_download)(const gchar* key_or_url, gpointer user_data);
+  void (*list_incomplete_downloads)(XueHuaCacheCacheHostApiResponseHandle* response_handle, gpointer user_data);
+  void (*clear_incomplete_downloads)(XueHuaCacheCacheHostApiResponseHandle* response_handle, gpointer user_data);
   void (*get_file_from_cache)(const gchar* key_or_url, gboolean ignore_expired, XueHuaCacheCacheHostApiResponseHandle* response_handle, gpointer user_data);
   void (*read_cache_bytes)(const gchar* key_or_url, gboolean ignore_expired, XueHuaCacheCacheHostApiResponseHandle* response_handle, gpointer user_data);
   void (*contains_key)(const gchar* key_or_url, gboolean ignore_expired, XueHuaCacheCacheHostApiResponseHandle* response_handle, gpointer user_data);
@@ -1292,6 +1807,46 @@ void xue_hua_cache_cache_host_api_respond_prefetch_all(XueHuaCacheCacheHostApiRe
  * Responds with an error to CacheHostApi.prefetchAll. 
  */
 void xue_hua_cache_cache_host_api_respond_error_prefetch_all(XueHuaCacheCacheHostApiResponseHandle* response_handle, const gchar* code, const gchar* message, FlValue* details);
+
+/**
+ * xue_hua_cache_cache_host_api_respond_list_incomplete_downloads:
+ * @response_handle: a #XueHuaCacheCacheHostApiResponseHandle.
+ * @return_value: location to write the value returned by this method.
+ *
+ * Responds to CacheHostApi.listIncompleteDownloads. 
+ */
+void xue_hua_cache_cache_host_api_respond_list_incomplete_downloads(XueHuaCacheCacheHostApiResponseHandle* response_handle, FlValue* return_value);
+
+/**
+ * xue_hua_cache_cache_host_api_respond_error_list_incomplete_downloads:
+ * @response_handle: a #XueHuaCacheCacheHostApiResponseHandle.
+ * @code: error code.
+ * @message: error message.
+ * @details: (allow-none): error details or %NULL.
+ *
+ * Responds with an error to CacheHostApi.listIncompleteDownloads. 
+ */
+void xue_hua_cache_cache_host_api_respond_error_list_incomplete_downloads(XueHuaCacheCacheHostApiResponseHandle* response_handle, const gchar* code, const gchar* message, FlValue* details);
+
+/**
+ * xue_hua_cache_cache_host_api_respond_clear_incomplete_downloads:
+ * @response_handle: a #XueHuaCacheCacheHostApiResponseHandle.
+ * @return_value: location to write the value returned by this method.
+ *
+ * Responds to CacheHostApi.clearIncompleteDownloads. 
+ */
+void xue_hua_cache_cache_host_api_respond_clear_incomplete_downloads(XueHuaCacheCacheHostApiResponseHandle* response_handle, int64_t return_value);
+
+/**
+ * xue_hua_cache_cache_host_api_respond_error_clear_incomplete_downloads:
+ * @response_handle: a #XueHuaCacheCacheHostApiResponseHandle.
+ * @code: error code.
+ * @message: error message.
+ * @details: (allow-none): error details or %NULL.
+ *
+ * Responds with an error to CacheHostApi.clearIncompleteDownloads. 
+ */
+void xue_hua_cache_cache_host_api_respond_error_clear_incomplete_downloads(XueHuaCacheCacheHostApiResponseHandle* response_handle, const gchar* code, const gchar* message, FlValue* details);
 
 /**
  * xue_hua_cache_cache_host_api_respond_get_file_from_cache:
@@ -1599,6 +2154,9 @@ FlValue* xue_hua_cache_cache_progress_flutter_api_on_progress_response_get_error
 /**
  * XueHuaCacheCacheProgressFlutterApi:
  *
+ * 原生端向 Dart 端推送实时进度的 Pigeon FlutterApi 接口。
+ *
+ * Pigeon FlutterApi invoked by native hosts to emit real-time progress events to Dart.
  */
 
 G_DECLARE_FINAL_TYPE(XueHuaCacheCacheProgressFlutterApi, xue_hua_cache_cache_progress_flutter_api, XUE_HUA_CACHE, CACHE_PROGRESS_FLUTTER_API, GObject)
@@ -1622,6 +2180,12 @@ XueHuaCacheCacheProgressFlutterApi* xue_hua_cache_cache_progress_flutter_api_new
  * @callback: (scope async): (allow-none): a #GAsyncReadyCallback to call when the call is complete or %NULL to ignore the response.
  * @user_data: (closure): user data to pass to @callback.
  *
+ * 推送一条实时下载进度或生命周期事件。
+ *
+ * Emits a real-time download progress or lifecycle event.
+ *
+ * 参数 / Parameters:
+ * - [event]: 进度事件消息 / Wire progress event payload.
  */
 void xue_hua_cache_cache_progress_flutter_api_on_progress(XueHuaCacheCacheProgressFlutterApi* api, XueHuaCacheWireCacheProgressEvent* event, GCancellable* cancellable, GAsyncReadyCallback callback, gpointer user_data);
 

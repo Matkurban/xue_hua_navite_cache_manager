@@ -16,7 +16,13 @@ TEST(XueHuaNaviteCacheManagerPlugin, GetCapabilitiesReturnsLinux) {
 
 TEST(XueHuaNaviteCacheManagerPlugin, CancelDownloadUnknownKeyReturnsFalse) {
   g_autoptr(XueHuaCacheCacheHostApiCancelDownloadResponse) response =
-      cancel_download_response("nonexistent-download-key");
+      cancel_download_response("nonexistent-download-key", TRUE);
+  ASSERT_NE(response, nullptr);
+}
+
+TEST(XueHuaNaviteCacheManagerPlugin, PauseDownloadUnknownKeyReturnsFalse) {
+  g_autoptr(XueHuaCacheCacheHostApiPauseDownloadResponse) response =
+      pause_download_response("nonexistent-download-key");
   ASSERT_NE(response, nullptr);
 }
 

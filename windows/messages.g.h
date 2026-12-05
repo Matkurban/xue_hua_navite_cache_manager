@@ -58,36 +58,71 @@ template<class T> class ErrorOr {
 };
 
 
+// 传输层校验和算法枚举。
+//
+// Wire enum for file integrity checksum algorithms.
 enum class WireCacheChecksumAlgorithm {
+  // 不执行校验和验证 / No checksum verification.
   kNone = 0,
+  // MD5 摘要校验 / 128-bit MD5 digest verification.
   kMd5 = 1,
+  // SHA-256 摘要校验 / 256-bit SHA-256 digest verification.
   kSha256 = 2
 };
 
+// 传输层缓存淘汰策略枚举。
+//
+// Wire enum for disk cache eviction policies.
 enum class WireCacheEvictionPolicy {
+  // 最近最少使用 / Least Recently Used.
   kLru = 0,
+  // 最少使用频率 / Least Frequently Used.
   kLfu = 1,
+  // 先进先出 / First In, First Out.
   kFifo = 2,
+  // 仅清理过期条目 / Evict expired entries only.
   kTtlOnly = 3
 };
 
+// 传输层缓存拉取结果来源枚举。
+//
+// Wire enum describing the origin of a resolved cache fetch result.
 enum class WireCacheResultSource {
+  // 本地缓存直接命中 / Direct local cache hit.
   kCacheHit = 0,
+  // HTTP 304 条件重校验命中 / Revalidated via HTTP 304 Not Modified.
   kRevalidated = 1,
+  // 全新网络下载 / Fresh network download.
   kNetworkDownload = 2,
+  // 网络失败后回退过期缓存 / Fallback to stale cache after network error.
   kStaleCacheFallback = 3
 };
 
+// 传输层下载进度事件状态枚举。
+//
+// Wire enum describing the lifecycle state of a download progress event.
 enum class WireCacheTransferState {
+  // 已启动 / Download started.
   kStarted = 0,
+  // 传输进行中 / Download in progress.
   kInProgress = 1,
+  // 缓存命中或 304 重校验完成 / Cache hit or 304 revalidated.
   kCacheHit = 2,
+  // 下载并提交完成 / Download completed and committed.
   kCompleted = 3,
-  kCanceled = 4,
-  kFailed = 5
+  // 已暂停并保留断点 / Download paused with checkpoint preserved.
+  kPaused = 4,
+  // 已取消 / Download canceled.
+  kCanceled = 5,
+  // 下载或校验失败 / Download or checksum verification failed.
+  kFailed = 6
 };
 
 
+// 传输层全局缓存配置消息。
+//
+// Wire message carrying global cache manager configuration.
+//
 // Generated class from Pigeon that represents data sent in messages.
 class WireCacheManagerConfig {
  public:
@@ -103,40 +138,96 @@ class WireCacheManagerConfig {
     int64_t read_timeout_ms,
     const ::flutter::EncodableMap& default_headers,
     bool respect_http_cache_headers,
-    bool auto_trim_on_write);
+    bool auto_trim_on_write,
+    bool enable_chunked_download,
+    int64_t chunk_download_threads,
+    int64_t min_chunked_download_bytes,
+    int64_t chunk_size_bytes,
+    bool enable_resumable_download,
+    int64_t max_chunk_retries,
+    int64_t chunk_retry_delay_ms,
+    int64_t incomplete_download_ttl_seconds,
+    int64_t max_total_download_connections);
 
+  // 最大磁盘缓存字节数 / Maximum disk cache bytes.
   int64_t max_disk_cache_bytes() const;
   void set_max_disk_cache_bytes(int64_t value_arg);
 
+  // 最大缓存条目数 / Maximum cached entries.
   int64_t max_entries() const;
   void set_max_entries(int64_t value_arg);
 
+  // 默认 TTL（秒）/ Default TTL in seconds.
   int64_t default_ttl_seconds() const;
   void set_default_ttl_seconds(int64_t value_arg);
 
+  // 淘汰策略 / Eviction policy.
   const WireCacheEvictionPolicy& eviction_policy() const;
   void set_eviction_policy(const WireCacheEvictionPolicy& value_arg);
 
+  // 缓存子目录名 / Cache subdirectory name.
   const std::string& cache_subdirectory() const;
   void set_cache_subdirectory(std::string_view value_arg);
 
+  // 最大并发文件下载数 / Maximum concurrent file downloads.
   int64_t max_concurrent_downloads() const;
   void set_max_concurrent_downloads(int64_t value_arg);
 
+  // 连接超时（毫秒）/ Connect timeout in ms.
   int64_t connect_timeout_ms() const;
   void set_connect_timeout_ms(int64_t value_arg);
 
+  // 读取超时（毫秒）/ Read timeout in ms.
   int64_t read_timeout_ms() const;
   void set_read_timeout_ms(int64_t value_arg);
 
+  // 默认请求头 / Default HTTP headers.
   const ::flutter::EncodableMap& default_headers() const;
   void set_default_headers(const ::flutter::EncodableMap& value_arg);
 
+  // 是否遵循 HTTP 缓存头 / Whether to respect HTTP cache headers.
   bool respect_http_cache_headers() const;
   void set_respect_http_cache_headers(bool value_arg);
 
+  // 写入后是否自动裁剪 / Whether to auto-trim on write.
   bool auto_trim_on_write() const;
   void set_auto_trim_on_write(bool value_arg);
+
+  // 是否默认启用多线程分片下载 / Whether to enable chunked download by default.
+  bool enable_chunked_download() const;
+  void set_enable_chunked_download(bool value_arg);
+
+  // 单文件分片并发线程数 / Concurrent threads per chunked download.
+  int64_t chunk_download_threads() const;
+  void set_chunk_download_threads(int64_t value_arg);
+
+  // 启用分片下载的最小文件体积阈值（字节）/ Minimum file size threshold for chunked download.
+  int64_t min_chunked_download_bytes() const;
+  void set_min_chunked_download_bytes(int64_t value_arg);
+
+  // 单个分片的目标大小（字节）/ Target size per chunk in bytes.
+  int64_t chunk_size_bytes() const;
+  void set_chunk_size_bytes(int64_t value_arg);
+
+  // 是否启用磁盘断点续传 / Whether to enable disk-backed resumable downloads.
+  bool enable_resumable_download() const;
+  void set_enable_resumable_download(bool value_arg);
+
+  // 单分片最大重试次数 / Max retries per chunk.
+  int64_t max_chunk_retries() const;
+  void set_max_chunk_retries(int64_t value_arg);
+
+  // 分片重试基础延迟（毫秒）/ Base chunk retry delay in ms.
+  int64_t chunk_retry_delay_ms() const;
+  void set_chunk_retry_delay_ms(int64_t value_arg);
+
+  // 未完成断点临时文件保留时长（秒）/ Retention TTL in seconds for incomplete checkpoints.
+  int64_t incomplete_download_ttl_seconds() const;
+  void set_incomplete_download_ttl_seconds(int64_t value_arg);
+
+  // 全局同时活跃下载/分片 HTTP 连接总数上限 / Global limit on active download/chunk HTTP connections.
+  int64_t max_total_download_connections() const;
+  void set_max_total_download_connections(int64_t value_arg);
 
   bool operator==(const WireCacheManagerConfig& other) const;
   bool operator!=(const WireCacheManagerConfig& other) const;
@@ -161,9 +252,22 @@ class WireCacheManagerConfig {
   ::flutter::EncodableMap default_headers_;
   bool respect_http_cache_headers_;
   bool auto_trim_on_write_;
+  bool enable_chunked_download_;
+  int64_t chunk_download_threads_;
+  int64_t min_chunked_download_bytes_;
+  int64_t chunk_size_bytes_;
+  bool enable_resumable_download_;
+  int64_t max_chunk_retries_;
+  int64_t chunk_retry_delay_ms_;
+  int64_t incomplete_download_ttl_seconds_;
+  int64_t max_total_download_connections_;
 };
 
 
+// 传输层单次下载请求消息。
+//
+// Wire message representing a single file download request.
+//
 // Generated class from Pigeon that represents data sent in messages.
 class WireCacheRequest {
  public:
@@ -188,45 +292,80 @@ class WireCacheRequest {
     bool fallback_to_cache_on_error,
     bool pinned,
     const WireCacheChecksumAlgorithm& checksum_algorithm,
-    const std::string* expected_checksum);
+    const std::string* expected_checksum,
+    const bool* enable_chunked_download,
+    const int64_t* chunk_download_threads,
+    const int64_t* chunk_size_bytes,
+    const bool* enable_resumable_download);
 
+  // 远程下载 URL / Remote download URL.
   const std::string& url() const;
   void set_url(std::string_view value_arg);
 
+  // 可选自定义缓存键 / Optional custom cache key.
   const std::string* custom_key() const;
   void set_custom_key(const std::string_view* value_arg);
   void set_custom_key(std::string_view value_arg);
 
+  // 可选分组标签 / Optional category tag.
   const std::string* tag() const;
   void set_tag(const std::string_view* value_arg);
   void set_tag(std::string_view value_arg);
 
+  // 可选文件扩展名 / Optional file extension.
   const std::string* file_extension() const;
   void set_file_extension(const std::string_view* value_arg);
   void set_file_extension(std::string_view value_arg);
 
+  // 请求级 HTTP 头 / Request-specific HTTP headers.
   const ::flutter::EncodableMap& headers() const;
   void set_headers(const ::flutter::EncodableMap& value_arg);
 
+  // 可选 TTL（秒）/ Optional TTL in seconds.
   const int64_t* ttl_seconds() const;
   void set_ttl_seconds(const int64_t* value_arg);
   void set_ttl_seconds(int64_t value_arg);
 
+  // 是否强制刷新 / Whether to force refresh.
   bool force_refresh() const;
   void set_force_refresh(bool value_arg);
 
+  // 失败时是否回退过期缓存 / Whether to fall back to stale cache on error.
   bool fallback_to_cache_on_error() const;
   void set_fallback_to_cache_on_error(bool value_arg);
 
+  // 是否置顶 / Whether to pin the entry.
   bool pinned() const;
   void set_pinned(bool value_arg);
 
+  // 校验和算法 / Checksum algorithm.
   const WireCacheChecksumAlgorithm& checksum_algorithm() const;
   void set_checksum_algorithm(const WireCacheChecksumAlgorithm& value_arg);
 
+  // 期望校验摘要 / Expected checksum digest.
   const std::string* expected_checksum() const;
   void set_expected_checksum(const std::string_view* value_arg);
   void set_expected_checksum(std::string_view value_arg);
+
+  // 可选单请求级分片下载开关 / Optional per-request chunked download override.
+  const bool* enable_chunked_download() const;
+  void set_enable_chunked_download(const bool* value_arg);
+  void set_enable_chunked_download(bool value_arg);
+
+  // 可选单请求级分片并发线程数 / Optional per-request chunk download thread count.
+  const int64_t* chunk_download_threads() const;
+  void set_chunk_download_threads(const int64_t* value_arg);
+  void set_chunk_download_threads(int64_t value_arg);
+
+  // 可选单请求级分片大小（字节）/ Optional per-request target chunk size in bytes.
+  const int64_t* chunk_size_bytes() const;
+  void set_chunk_size_bytes(const int64_t* value_arg);
+  void set_chunk_size_bytes(int64_t value_arg);
+
+  // 可选单请求级断点续传开关 / Optional per-request resumable download override.
+  const bool* enable_resumable_download() const;
+  void set_enable_resumable_download(const bool* value_arg);
+  void set_enable_resumable_download(bool value_arg);
 
   bool operator==(const WireCacheRequest& other) const;
   bool operator!=(const WireCacheRequest& other) const;
@@ -251,9 +390,17 @@ class WireCacheRequest {
   bool pinned_;
   WireCacheChecksumAlgorithm checksum_algorithm_;
   std::optional<std::string> expected_checksum_;
+  std::optional<bool> enable_chunked_download_;
+  std::optional<int64_t> chunk_download_threads_;
+  std::optional<int64_t> chunk_size_bytes_;
+  std::optional<bool> enable_resumable_download_;
 };
 
 
+// 传输层缓存条目元数据消息。
+//
+// Wire message representing metadata of a cached entry.
+//
 // Generated class from Pigeon that represents data sent in messages.
 class WireCacheEntry {
  public:
@@ -288,53 +435,68 @@ class WireCacheEntry {
     const WireCacheChecksumAlgorithm& checksum_algorithm,
     bool pinned);
 
+  // 缓存键 / Cache key.
   const std::string& key() const;
   void set_key(std::string_view value_arg);
 
+  // 原始 URL / Source URL.
   const std::string& url() const;
   void set_url(std::string_view value_arg);
 
+  // 本地文件路径 / Local file path.
   const std::string& file_path() const;
   void set_file_path(std::string_view value_arg);
 
+  // 文件字节数 / File size in bytes.
   int64_t size_bytes() const;
   void set_size_bytes(int64_t value_arg);
 
+  // 创建时间戳（毫秒）/ Creation timestamp in ms.
   int64_t created_at_ms() const;
   void set_created_at_ms(int64_t value_arg);
 
+  // 最近访问时间戳（毫秒）/ Last access timestamp in ms.
   int64_t last_accessed_at_ms() const;
   void set_last_accessed_at_ms(int64_t value_arg);
 
+  // 过期时间戳（毫秒）/ Expiration timestamp in ms.
   int64_t expires_at_ms() const;
   void set_expires_at_ms(int64_t value_arg);
 
+  // 命中次数 / Hit count.
   int64_t hit_count() const;
   void set_hit_count(int64_t value_arg);
 
+  // 可选分组标签 / Optional tag.
   const std::string* tag() const;
   void set_tag(const std::string_view* value_arg);
   void set_tag(std::string_view value_arg);
 
+  // 可选 MIME 类型 / Optional MIME type.
   const std::string* mime_type() const;
   void set_mime_type(const std::string_view* value_arg);
   void set_mime_type(std::string_view value_arg);
 
+  // 可选 ETag / Optional HTTP ETag.
   const std::string* e_tag() const;
   void set_e_tag(const std::string_view* value_arg);
   void set_e_tag(std::string_view value_arg);
 
+  // 可选 Last-Modified / Optional HTTP Last-Modified.
   const std::string* last_modified() const;
   void set_last_modified(const std::string_view* value_arg);
   void set_last_modified(std::string_view value_arg);
 
+  // 可选校验摘要 / Optional checksum digest.
   const std::string* checksum() const;
   void set_checksum(const std::string_view* value_arg);
   void set_checksum(std::string_view value_arg);
 
+  // 校验和算法 / Checksum algorithm.
   const WireCacheChecksumAlgorithm& checksum_algorithm() const;
   void set_checksum_algorithm(const WireCacheChecksumAlgorithm& value_arg);
 
+  // 是否置顶 / Whether pinned.
   bool pinned() const;
   void set_pinned(bool value_arg);
 
@@ -369,39 +531,71 @@ class WireCacheEntry {
 };
 
 
+// 传输层下载结果消息。
+//
+// Wire message representing the outcome of a download/cache fetch operation.
+//
 // Generated class from Pigeon that represents data sent in messages.
 class WireCacheFetchResult {
  public:
   // Constructs an object setting all non-nullable fields.
   explicit WireCacheFetchResult(
     const WireCacheResultSource& source,
-    int64_t elapsed_ms);
+    int64_t elapsed_ms,
+    bool used_chunked_download,
+    bool resumed_from_partial,
+    int64_t chunk_count,
+    int64_t threads_used);
 
   // Constructs an object setting all fields.
   explicit WireCacheFetchResult(
     const WireCacheEntry* entry,
     const WireCacheResultSource& source,
     const int64_t* http_status_code,
-    int64_t elapsed_ms);
+    int64_t elapsed_ms,
+    bool used_chunked_download,
+    bool resumed_from_partial,
+    int64_t chunk_count,
+    int64_t threads_used);
 
   ~WireCacheFetchResult() = default;
   WireCacheFetchResult(const WireCacheFetchResult& other);
   WireCacheFetchResult& operator=(const WireCacheFetchResult& other);
   WireCacheFetchResult(WireCacheFetchResult&& other) = default;
   WireCacheFetchResult& operator=(WireCacheFetchResult&& other) noexcept = default;
+  // 缓存条目元数据 / Cached entry metadata.
   const WireCacheEntry* entry() const;
   void set_entry(const WireCacheEntry* value_arg);
   void set_entry(const WireCacheEntry& value_arg);
 
+  // 结果来源 / Result source.
   const WireCacheResultSource& source() const;
   void set_source(const WireCacheResultSource& value_arg);
 
+  // 可选 HTTP 状态码 / Optional HTTP status code.
   const int64_t* http_status_code() const;
   void set_http_status_code(const int64_t* value_arg);
   void set_http_status_code(int64_t value_arg);
 
+  // 总耗时（毫秒）/ Elapsed duration in ms.
   int64_t elapsed_ms() const;
   void set_elapsed_ms(int64_t value_arg);
+
+  // 是否实际使用了多线程分片下载 / Whether multi-threaded chunked download was used.
+  bool used_chunked_download() const;
+  void set_used_chunked_download(bool value_arg);
+
+  // 是否从磁盘断点续传恢复 / Whether resumed from a disk checkpoint.
+  bool resumed_from_partial() const;
+  void set_resumed_from_partial(bool value_arg);
+
+  // 实际下载分片总数 / Total number of chunks downloaded.
+  int64_t chunk_count() const;
+  void set_chunk_count(int64_t value_arg);
+
+  // 实际使用的最大并发线程数 / Maximum concurrent threads used.
+  int64_t threads_used() const;
+  void set_threads_used(int64_t value_arg);
 
   bool operator==(const WireCacheFetchResult& other) const;
   bool operator!=(const WireCacheFetchResult& other) const;
@@ -419,9 +613,17 @@ class WireCacheFetchResult {
   WireCacheResultSource source_;
   std::optional<int64_t> http_status_code_;
   int64_t elapsed_ms_;
+  bool used_chunked_download_;
+  bool resumed_from_partial_;
+  int64_t chunk_count_;
+  int64_t threads_used_;
 };
 
 
+// 传输层实时进度事件消息。
+//
+// Wire message representing a real-time download progress event.
+//
 // Generated class from Pigeon that represents data sent in messages.
 class WireCacheProgressEvent {
  public:
@@ -431,7 +633,13 @@ class WireCacheProgressEvent {
     const std::string& url,
     const WireCacheTransferState& state,
     int64_t bytes_received,
-    int64_t total_bytes);
+    int64_t total_bytes,
+    int64_t speed_bytes_per_second,
+    int64_t active_threads,
+    int64_t completed_chunks,
+    int64_t total_chunks,
+    bool is_chunked,
+    bool is_resumed);
 
   // Constructs an object setting all fields.
   explicit WireCacheProgressEvent(
@@ -441,30 +649,67 @@ class WireCacheProgressEvent {
     int64_t bytes_received,
     int64_t total_bytes,
     const std::string* file_path,
-    const std::string* error_message);
+    const std::string* error_message,
+    int64_t speed_bytes_per_second,
+    int64_t active_threads,
+    int64_t completed_chunks,
+    int64_t total_chunks,
+    bool is_chunked,
+    bool is_resumed);
 
+  // 缓存键 / Cache key.
   const std::string& key() const;
   void set_key(std::string_view value_arg);
 
+  // 源 URL / Source URL.
   const std::string& url() const;
   void set_url(std::string_view value_arg);
 
+  // 传输状态 / Transfer state.
   const WireCacheTransferState& state() const;
   void set_state(const WireCacheTransferState& value_arg);
 
+  // 已接收字节数 / Cumulative bytes received.
   int64_t bytes_received() const;
   void set_bytes_received(int64_t value_arg);
 
+  // 总字节数 / Expected total bytes.
   int64_t total_bytes() const;
   void set_total_bytes(int64_t value_arg);
 
+  // 可选文件路径 / Optional file path.
   const std::string* file_path() const;
   void set_file_path(const std::string_view* value_arg);
   void set_file_path(std::string_view value_arg);
 
+  // 可选错误消息 / Optional error message.
   const std::string* error_message() const;
   void set_error_message(const std::string_view* value_arg);
   void set_error_message(std::string_view value_arg);
+
+  // 实时下载速率（字节/秒）/ Real-time speed in bytes per second.
+  int64_t speed_bytes_per_second() const;
+  void set_speed_bytes_per_second(int64_t value_arg);
+
+  // 当前活跃线程数 / Active chunk threads.
+  int64_t active_threads() const;
+  void set_active_threads(int64_t value_arg);
+
+  // 已完成分片数 / Completed chunks.
+  int64_t completed_chunks() const;
+  void set_completed_chunks(int64_t value_arg);
+
+  // 总分片数 / Total chunks.
+  int64_t total_chunks() const;
+  void set_total_chunks(int64_t value_arg);
+
+  // 是否处于分片模式 / Whether chunked mode is active.
+  bool is_chunked() const;
+  void set_is_chunked(bool value_arg);
+
+  // 是否从历史断点恢复 / Whether resumed from checkpoint.
+  bool is_resumed() const;
+  void set_is_resumed(bool value_arg);
 
   bool operator==(const WireCacheProgressEvent& other) const;
   bool operator!=(const WireCacheProgressEvent& other) const;
@@ -485,9 +730,117 @@ class WireCacheProgressEvent {
   int64_t total_bytes_;
   std::optional<std::string> file_path_;
   std::optional<std::string> error_message_;
+  int64_t speed_bytes_per_second_;
+  int64_t active_threads_;
+  int64_t completed_chunks_;
+  int64_t total_chunks_;
+  bool is_chunked_;
+  bool is_resumed_;
 };
 
 
+// 传输层未完成断点下载记录消息。
+//
+// Wire message representing an incomplete download checkpoint on disk.
+//
+// Generated class from Pigeon that represents data sent in messages.
+class WireCacheIncompleteDownload {
+ public:
+  // Constructs an object setting all non-nullable fields.
+  explicit WireCacheIncompleteDownload(
+    const std::string& key,
+    const std::string& url,
+    int64_t total_bytes,
+    int64_t downloaded_bytes,
+    int64_t total_chunks,
+    int64_t completed_chunks,
+    int64_t updated_at_ms,
+    int64_t expires_at_ms);
+
+  // Constructs an object setting all fields.
+  explicit WireCacheIncompleteDownload(
+    const std::string& key,
+    const std::string& url,
+    int64_t total_bytes,
+    int64_t downloaded_bytes,
+    int64_t total_chunks,
+    int64_t completed_chunks,
+    const std::string* e_tag,
+    const std::string* last_modified,
+    int64_t updated_at_ms,
+    int64_t expires_at_ms);
+
+  // 缓存键 / Cache key.
+  const std::string& key() const;
+  void set_key(std::string_view value_arg);
+
+  // 原始 URL / Source URL.
+  const std::string& url() const;
+  void set_url(std::string_view value_arg);
+
+  // 文件总字节数 / Total file size in bytes.
+  int64_t total_bytes() const;
+  void set_total_bytes(int64_t value_arg);
+
+  // 已落盘字节数 / Persisted bytes so far.
+  int64_t downloaded_bytes() const;
+  void set_downloaded_bytes(int64_t value_arg);
+
+  // 总分片数 / Total chunk count.
+  int64_t total_chunks() const;
+  void set_total_chunks(int64_t value_arg);
+
+  // 已完成分片数 / Completed chunk count.
+  int64_t completed_chunks() const;
+  void set_completed_chunks(int64_t value_arg);
+
+  // 可选 ETag / Optional HTTP ETag.
+  const std::string* e_tag() const;
+  void set_e_tag(const std::string_view* value_arg);
+  void set_e_tag(std::string_view value_arg);
+
+  // 可选 Last-Modified / Optional HTTP Last-Modified.
+  const std::string* last_modified() const;
+  void set_last_modified(const std::string_view* value_arg);
+  void set_last_modified(std::string_view value_arg);
+
+  // 最后更新时间戳（毫秒）/ Last updated timestamp in ms.
+  int64_t updated_at_ms() const;
+  void set_updated_at_ms(int64_t value_arg);
+
+  // 过期时间戳（毫秒）/ Expiration timestamp in ms.
+  int64_t expires_at_ms() const;
+  void set_expires_at_ms(int64_t value_arg);
+
+  bool operator==(const WireCacheIncompleteDownload& other) const;
+  bool operator!=(const WireCacheIncompleteDownload& other) const;
+  /// Returns a hash code value for the object. This method is supported for the benefit of hash tables.
+  size_t Hash() const;
+  /// Stream output operator for formatted string representation.
+  friend std::ostream& operator<<(std::ostream& os, const WireCacheIncompleteDownload& obj);
+ private:
+  static WireCacheIncompleteDownload FromEncodableList(const ::flutter::EncodableList& list);
+  ::flutter::EncodableList ToEncodableList() const;
+  friend class CacheHostApi;
+  friend class CacheProgressFlutterApi;
+  friend class PigeonInternalCodecSerializer;
+  std::string key_;
+  std::string url_;
+  int64_t total_bytes_;
+  int64_t downloaded_bytes_;
+  int64_t total_chunks_;
+  int64_t completed_chunks_;
+  std::optional<std::string> e_tag_;
+  std::optional<std::string> last_modified_;
+  int64_t updated_at_ms_;
+  int64_t expires_at_ms_;
+};
+
+
+// 传输层缓存统计信息消息。
+//
+// Wire message carrying aggregated cache statistics.
+//
 // Generated class from Pigeon that represents data sent in messages.
 class WireCacheStats {
  public:
@@ -504,33 +857,43 @@ class WireCacheStats {
     int64_t eviction_count,
     const ::flutter::EncodableMap& bytes_by_tag);
 
+  // 总条目数 / Total entries.
   int64_t total_entries() const;
   void set_total_entries(int64_t value_arg);
 
+  // 总字节数 / Total bytes.
   int64_t total_bytes() const;
   void set_total_bytes(int64_t value_arg);
 
+  // 过期条目数 / Expired entries.
   int64_t expired_entries() const;
   void set_expired_entries(int64_t value_arg);
 
+  // 置顶条目数 / Pinned entries.
   int64_t pinned_entries() const;
   void set_pinned_entries(int64_t value_arg);
 
+  // 最大磁盘配额字节数 / Max disk cache quota bytes.
   int64_t max_disk_cache_bytes() const;
   void set_max_disk_cache_bytes(int64_t value_arg);
 
+  // 缓存目录路径 / Cache directory path.
   const std::string& cache_directory_path() const;
   void set_cache_directory_path(std::string_view value_arg);
 
+  // 累计命中次数 / Cumulative hits.
   int64_t hit_count() const;
   void set_hit_count(int64_t value_arg);
 
+  // 累计未命中次数 / Cumulative misses.
   int64_t miss_count() const;
   void set_miss_count(int64_t value_arg);
 
+  // 累计淘汰次数 / Cumulative evictions.
   int64_t eviction_count() const;
   void set_eviction_count(int64_t value_arg);
 
+  // 分标签字节分布 / Bytes grouped by tag.
   const ::flutter::EncodableMap& bytes_by_tag() const;
   void set_bytes_by_tag(const ::flutter::EncodableMap& value_arg);
 
@@ -559,6 +922,10 @@ class WireCacheStats {
 };
 
 
+// 传输层宿主平台能力消息。
+//
+// Wire message describing host platform caching capabilities.
+//
 // Generated class from Pigeon that represents data sent in messages.
 class WireCachePlatformCapabilities {
  public:
@@ -570,28 +937,45 @@ class WireCachePlatformCapabilities {
     bool supports_native_crypto_hash,
     bool supports_low_disk_space_notifications,
     const std::string& storage_mechanism,
-    const std::string& default_cache_root_path);
+    const std::string& default_cache_root_path,
+    bool supports_chunked_download,
+    bool supports_resumable_download);
 
+  // 平台名称 / Platform name.
   const std::string& platform_name() const;
   void set_platform_name(std::string_view value_arg);
 
+  // 是否支持文件系统路径 / Whether filesystem paths are supported.
   bool supports_file_system_paths() const;
   void set_supports_file_system_paths(bool value_arg);
 
+  // 是否支持 HTTP 304 条件重校验 / Whether conditional HTTP revalidation is supported.
   bool supports_conditional_http_revalidation() const;
   void set_supports_conditional_http_revalidation(bool value_arg);
 
+  // 是否支持原生加密哈希 / Whether native crypto hashing is supported.
   bool supports_native_crypto_hash() const;
   void set_supports_native_crypto_hash(bool value_arg);
 
+  // 是否支持低空间自动清理 / Whether low-disk-space eviction notifications are supported.
   bool supports_low_disk_space_notifications() const;
   void set_supports_low_disk_space_notifications(bool value_arg);
 
+  // 底层存储机制描述 / Storage mechanism description.
   const std::string& storage_mechanism() const;
   void set_storage_mechanism(std::string_view value_arg);
 
+  // 默认缓存根路径 / Default cache root path.
   const std::string& default_cache_root_path() const;
   void set_default_cache_root_path(std::string_view value_arg);
+
+  // 是否支持多线程分片下载 / Whether multi-threaded chunked download is supported.
+  bool supports_chunked_download() const;
+  void set_supports_chunked_download(bool value_arg);
+
+  // 是否支持断点续传 / Whether resumable download is supported.
+  bool supports_resumable_download() const;
+  void set_supports_resumable_download(bool value_arg);
 
   bool operator==(const WireCachePlatformCapabilities& other) const;
   bool operator!=(const WireCachePlatformCapabilities& other) const;
@@ -612,6 +996,8 @@ class WireCachePlatformCapabilities {
   bool supports_low_disk_space_notifications_;
   std::string storage_mechanism_;
   std::string default_cache_root_path_;
+  bool supports_chunked_download_;
+  bool supports_resumable_download_;
 };
 
 
@@ -632,34 +1018,144 @@ class PigeonInternalCodecSerializer : public ::flutter::StandardCodecSerializer 
     ::flutter::ByteStreamReader* stream) const override;
 };
 
+// 原生宿主端提供的 Pigeon HostApi 接口。
+//
+// Pigeon HostApi exposed by native platform plugins.
+//
 // Generated interface from Pigeon that represents a handler of messages from Flutter.
 class CacheHostApi {
  public:
   CacheHostApi(const CacheHostApi&) = delete;
   CacheHostApi& operator=(const CacheHostApi&) = delete;
   virtual ~CacheHostApi() {}
+  // 应用全局缓存配置。
+  //
+  // Applies global cache manager configuration.
+  //
+  // 参数 / Parameters:
+  // - [config]: 全局配置消息 / Wire configuration payload.
   virtual void Configure(
     const WireCacheManagerConfig& config,
     std::function<void(std::optional<FlutterError> reply)> result) = 0;
+  // 拉取或命中缓存文件。
+  //
+  // Downloads or resolves a cached file.
+  //
+  // 参数 / Parameters:
+  // - [request]: 下载请求消息 / Wire request payload.
+  //
+  // 返回 / Returns:
+  // 下载或缓存命中结果 / Resolved [WireCacheFetchResult].
   virtual void DownloadFile(
     const WireCacheRequest& request,
     std::function<void(ErrorOr<WireCacheFetchResult> reply)> result) = 0;
+  // 并发预取多个请求。
+  //
+  // Prefetches multiple requests concurrently.
+  //
+  // 参数 / Parameters:
+  // - [requests]: 请求列表 / List of wire requests.
+  //
+  // 返回 / Returns:
+  // 预取成功的缓存条目列表 / List of resolved [WireCacheEntry] items.
   virtual void PrefetchAll(
     const ::flutter::EncodableList& requests,
     std::function<void(ErrorOr<::flutter::EncodableList> reply)> result) = 0;
-  virtual ErrorOr<bool> CancelDownload(const std::string& key_or_url) = 0;
+  // 同步触发取消指定下载任务（可选异步清理临时断点文件）。
+  //
+  // Synchronously signals cancellation for an active download and optionally cleans up partial files.
+  //
+  // 参数 / Parameters:
+  // - [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+  // - [deletePartial]: 是否删除临时断点文件 / Whether to delete partial checkpoint files.
+  //
+  // 返回 / Returns:
+  // 若找到活跃任务则返回 `true` / `true` if an active download was found.
+  virtual ErrorOr<bool> CancelDownload(
+    const std::string& key_or_url,
+    bool delete_partial) = 0;
+  // 同步触发暂停指定下载任务，断点持久化在后台下载线程收尾完成。
+  //
+  // Synchronously signals pause for an active download; checkpoint flush completes on the worker thread.
+  //
+  // 参数 / Parameters:
+  // - [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+  //
+  // 返回 / Returns:
+  // 若找到活跃任务则返回 `true` / `true` if an active download was found.
+  virtual ErrorOr<bool> PauseDownload(const std::string& key_or_url) = 0;
+  // 列出所有有效（未过期）的未完成断点下载记录。
+  //
+  // Lists all valid (non-expired) incomplete download checkpoints.
+  //
+  // 返回 / Returns:
+  // 按 `updatedAtMs` 倒序排列的断点列表 / List of [WireCacheIncompleteDownload] checkpoints.
+  virtual void ListIncompleteDownloads(std::function<void(ErrorOr<::flutter::EncodableList> reply)> result) = 0;
+  // 清理所有非进行中的未完成断点临时文件与元数据。
+  //
+  // Clears all non-active incomplete download files and metadata.
+  //
+  // 返回 / Returns:
+  // 被清理的断点条目数 / Number of removed checkpoints.
+  virtual void ClearIncompleteDownloads(std::function<void(ErrorOr<int64_t> reply)> result) = 0;
+  // 从本地缓存查询条目（不发起网络请求）。
+  //
+  // Looks up a cached entry locally without network access.
+  //
+  // 参数 / Parameters:
+  // - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  // - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  //
+  // 返回 / Returns:
+  // 匹配的缓存条目或 `null` / Matching [WireCacheEntry] or `null`.
   virtual void GetFileFromCache(
     const std::string& key_or_url,
     bool ignore_expired,
     std::function<void(ErrorOr<std::optional<WireCacheEntry>> reply)> result) = 0;
+  // 读取已缓存文件的原始字节。
+  //
+  // Reads raw bytes of a cached file.
+  //
+  // 参数 / Parameters:
+  // - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  // - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  //
+  // 返回 / Returns:
+  // 字节数组或 `null` / Raw bytes or `null`.
   virtual void ReadCacheBytes(
     const std::string& key_or_url,
     bool ignore_expired,
     std::function<void(ErrorOr<std::optional<std::vector<uint8_t>>> reply)> result) = 0;
+  // 判断指定键是否存在有效缓存。
+  //
+  // Checks if a valid cached entry exists for [keyOrUrl].
+  //
+  // 参数 / Parameters:
+  // - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  // - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  //
+  // 返回 / Returns:
+  // 存在返回 `true`，否则返回 `false` / `true` if present; otherwise `false`.
   virtual void ContainsKey(
     const std::string& key_or_url,
     bool ignore_expired,
     std::function<void(ErrorOr<bool> reply)> result) = 0;
+  // 将内存字节写入缓存。
+  //
+  // Stores in-memory bytes into the cache.
+  //
+  // 参数 / Parameters:
+  // - [key]: 缓存键 / Cache key.
+  // - [bytes]: 字节内容 / Byte payload.
+  // - [url]: 可选源 URL / Optional source URL.
+  // - [fileExtension]: 可选扩展名 / Optional file extension.
+  // - [mimeType]: 可选 MIME 类型 / Optional MIME type.
+  // - [tag]: 可选标签 / Optional category tag.
+  // - [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+  // - [pinned]: 是否置顶 / Whether pinned.
+  //
+  // 返回 / Returns:
+  // 写入后的缓存条目 / Newly stored [WireCacheEntry].
   virtual void PutBytes(
     const std::string& key,
     const std::vector<uint8_t>& bytes,
@@ -670,6 +1166,22 @@ class CacheHostApi {
     const int64_t* ttl_seconds,
     bool pinned,
     std::function<void(ErrorOr<WireCacheEntry> reply)> result) = 0;
+  // 将本地文件复制到缓存。
+  //
+  // Copies a local file into the cache.
+  //
+  // 参数 / Parameters:
+  // - [key]: 缓存键 / Cache key.
+  // - [sourceFilePath]: 本地源文件路径 / Source file path.
+  // - [url]: 可选源 URL / Optional source URL.
+  // - [fileExtension]: 可选扩展名 / Optional file extension.
+  // - [mimeType]: 可选 MIME 类型 / Optional MIME type.
+  // - [tag]: 可选标签 / Optional category tag.
+  // - [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+  // - [pinned]: 是否置顶 / Whether pinned.
+  //
+  // 返回 / Returns:
+  // 导入后的缓存条目 / Stored [WireCacheEntry].
   virtual void PutFile(
     const std::string& key,
     const std::string& source_file_path,
@@ -680,28 +1192,102 @@ class CacheHostApi {
     const int64_t* ttl_seconds,
     bool pinned,
     std::function<void(ErrorOr<WireCacheEntry> reply)> result) = 0;
+  // 设置或清除条目置顶标志。
+  //
+  // Sets or clears the pinned flag on a cached entry.
+  //
+  // 参数 / Parameters:
+  // - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  // - [pinned]: 目标置顶状态 / Desired pinned state.
+  //
+  // 返回 / Returns:
+  // 更新成功返回 `true` / `true` if updated.
   virtual void SetPinned(
     const std::string& key_or_url,
     bool pinned,
     std::function<void(ErrorOr<bool> reply)> result) = 0;
+  // 删除单个缓存文件及其元数据。
+  //
+  // Removes a single cached file and its metadata.
+  //
+  // 参数 / Parameters:
+  // - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  //
+  // 返回 / Returns:
+  // 删除成功返回 `true` / `true` if removed.
   virtual void RemoveFile(
     const std::string& key_or_url,
     std::function<void(ErrorOr<bool> reply)> result) = 0;
+  // 删除指定标签下的所有缓存条目。
+  //
+  // Removes all cached entries with the given [tag].
+  //
+  // 参数 / Parameters:
+  // - [tag]: 分组标签 / Category tag.
+  //
+  // 返回 / Returns:
+  // 删除的条目数量 / Number of removed entries.
   virtual void RemoveByTag(
     const std::string& tag,
     std::function<void(ErrorOr<int64_t> reply)> result) = 0;
+  // 清理所有已过期缓存条目与过期未完成断点。
+  //
+  // Purges all expired cache entries and expired incomplete checkpoints.
+  //
+  // 返回 / Returns:
+  // 清理的缓存条目数量 / Number of removed cache entries.
   virtual void RemoveExpired(std::function<void(ErrorOr<int64_t> reply)> result) = 0;
+  // 裁剪缓存至不超过 [maxBytes]。
+  //
+  // Trims the cache to at most [maxBytes].
+  //
+  // 参数 / Parameters:
+  // - [maxBytes]: 目标最大字节数 / Target maximum byte count.
+  //
+  // 返回 / Returns:
+  // 被淘汰的条目数 / Number of evicted entries.
   virtual void TrimToSize(
     int64_t max_bytes,
     std::function<void(ErrorOr<int64_t> reply)> result) = 0;
+  // 清空缓存条目。
+  //
+  // Clears cached entries.
+  //
+  // 参数 / Parameters:
+  // - [includePinned]: 是否同时清理置顶条目 / Whether to include pinned entries.
+  //
+  // 返回 / Returns:
+  // 被清理的条目数 / Number of cleared entries.
   virtual void ClearAll(
     bool include_pinned,
     std::function<void(ErrorOr<int64_t> reply)> result) = 0;
+  // 列出缓存索引中的条目。
+  //
+  // Lists tracked cache entries.
+  //
+  // 参数 / Parameters:
+  // - [tag]: 可选标签过滤 / Optional tag filter.
+  // - [includeExpired]: 是否包含过期条目 / Whether to include expired entries.
+  //
+  // 返回 / Returns:
+  // 匹配的条目列表 / List of matching [WireCacheEntry] records.
   virtual void ListEntries(
     const std::string* tag,
     bool include_expired,
     std::function<void(ErrorOr<::flutter::EncodableList> reply)> result) = 0;
+  // 获取缓存统计信息。
+  //
+  // Retrieves live cache statistics.
+  //
+  // 返回 / Returns:
+  // 统计信息消息 / [WireCacheStats] snapshot.
   virtual void GetStats(std::function<void(ErrorOr<WireCacheStats> reply)> result) = 0;
+  // 获取宿主平台缓存能力。
+  //
+  // Retrieves host platform capabilities.
+  //
+  // 返回 / Returns:
+  // 平台能力消息 / [WireCachePlatformCapabilities] snapshot.
   virtual ErrorOr<WireCachePlatformCapabilities> GetCapabilities() = 0;
 
   // The codec used by CacheHostApi.
@@ -719,6 +1305,10 @@ class CacheHostApi {
  protected:
   CacheHostApi() = default;
 };
+// 原生端向 Dart 端推送实时进度的 Pigeon FlutterApi 接口。
+//
+// Pigeon FlutterApi invoked by native hosts to emit real-time progress events to Dart.
+//
 // Generated class from Pigeon that represents Flutter messages that can be called from C++.
 class CacheProgressFlutterApi {
  public:
@@ -727,6 +1317,12 @@ class CacheProgressFlutterApi {
     ::flutter::BinaryMessenger* binary_messenger,
     const std::string& message_channel_suffix);
   static const ::flutter::StandardMessageCodec& GetCodec();
+  // 推送一条实时下载进度或生命周期事件。
+  //
+  // Emits a real-time download progress or lifecycle event.
+  //
+  // 参数 / Parameters:
+  // - [event]: 进度事件消息 / Wire progress event payload.
   void OnProgress(
     const WireCacheProgressEvent& event,
     std::function<void(void)>&& on_success,

@@ -24,6 +24,8 @@ void main() {
       expect(caps.platformName.isNotEmpty, isTrue);
       expect(caps.supportsConditionalHttpRevalidation, isTrue);
       expect(caps.supportsNativeCryptoHash, isTrue);
+      expect(caps.supportsChunkedDownload, isTrue);
+      expect(caps.supportsResumableDownload, isTrue);
 
       // 2. Configure global cache manager for 20,000 maxEntries
       await cache.configure(
@@ -309,6 +311,228 @@ void main() {
         await cache.removeByTag('gap_cancel');
       }
 
+      await cache.clearAll(includePinned: true);
+    },
+  );
+
+  testWidgets(
+    'v1.4.0 Multi-threaded HTTP Range chunked download, pause/resume & ETag mutation',
+    (WidgetTester tester) async {
+      final cache = XueHuaNaviteCacheManager.instance;
+      final caps = await cache.getCapabilities();
+      if (!caps.supportsFileSystemPaths) return;
+
+      await cache.configure(
+        const CacheManagerConfig(
+          maxDiskCacheBytes: 100 * 1024 * 1024,
+          maxEntries: 5000,
+          defaultTtlSeconds: 3600,
+          cacheSubdirectory: 'xue_hua_e2e_chunked_v14',
+          enableChunkedDownload: true,
+          chunkDownloadThreads: 3,
+          minChunkedDownloadBytes: 128 * 1024,
+          chunkSizeBytes: 128 * 1024,
+          enableResumableDownload: true,
+          maxChunkRetries: 3,
+          chunkRetryDelayMs: 50,
+          maxTotalDownloadConnections: 8,
+        ),
+      );
+      await cache.clearAll(includePinned: true);
+      await cache.clearIncompleteDownloads();
+
+      // Build deterministic 512 KB payload (> 128 KB threshold -> 4 chunks)
+      final Uint8List payloadV1 = Uint8List(512 * 1024);
+      for (int i = 0; i < payloadV1.length; i++) {
+        payloadV1[i] = (i * 31 + 17) & 0xFF;
+      }
+      final String shaV1 = CacheHashUtils.sha256Hex(payloadV1);
+
+      final Uint8List payloadV2 = Uint8List(512 * 1024);
+      for (int i = 0; i < payloadV2.length; i++) {
+        payloadV2[i] = (i * 73 + 9) & 0xFF;
+      }
+      final String shaV2 = CacheHashUtils.sha256Hex(payloadV2);
+
+      bool throttleRange = false;
+      bool mutateVersion = false;
+      int rangeRequests = 0;
+
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      server.listen((HttpRequest req) async {
+        final String path = req.uri.path;
+        if (path == '/no-range.bin') {
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.contentLength = payloadV1.length;
+          req.response.add(payloadV1);
+          await req.response.close();
+          return;
+        }
+        if (path == '/empty.bin') {
+          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          if (rangeHeader != null) {
+            req.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+            req.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */0');
+            await req.response.close();
+            return;
+          }
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.contentLength = 0;
+          await req.response.close();
+          return;
+        }
+
+        final Uint8List activePayload = mutateVersion ? payloadV2 : payloadV1;
+        final String activeEtag = mutateVersion ? '"etag-v2"' : '"etag-v1"';
+        final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+        final String? ifRange = req.headers.value(HttpHeaders.ifRangeHeader);
+
+        if (rangeHeader != null &&
+            rangeHeader.startsWith('bytes=') &&
+            (ifRange == null || ifRange == activeEtag)) {
+          rangeRequests++;
+          final List<String> parts = rangeHeader.substring(6).split('-');
+          final int start = int.parse(parts[0]);
+          final int end = parts[1].isEmpty
+              ? activePayload.length - 1
+              : int.parse(parts[1]).clamp(0, activePayload.length - 1);
+          final Uint8List slice = Uint8List.sublistView(
+            activePayload,
+            start,
+            end + 1,
+          );
+          req.response.statusCode = HttpStatus.partialContent;
+          req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+          req.response.headers.set(HttpHeaders.etagHeader, activeEtag);
+          req.response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes $start-$end/${activePayload.length}',
+          );
+          req.response.headers.contentLength = slice.length;
+          if (throttleRange) {
+            const int step = 16 * 1024;
+            for (int off = 0; off < slice.length; off += step) {
+              final int endOff = (off + step).clamp(0, slice.length);
+              req.response.add(Uint8List.sublistView(slice, off, endOff));
+              await req.response.flush();
+              await Future<void>.delayed(const Duration(milliseconds: 60));
+            }
+          } else {
+            req.response.add(slice);
+          }
+          await req.response.close();
+          return;
+        }
+
+        // If-Range mismatch or no Range -> 200 OK full payload
+        req.response.statusCode = HttpStatus.ok;
+        req.response.headers.set(HttpHeaders.etagHeader, activeEtag);
+        req.response.headers.contentLength = activePayload.length;
+        req.response.add(activePayload);
+        await req.response.close();
+      });
+
+      final String base = 'http://127.0.0.1:${server.port}';
+
+      // 1. Multi-threaded chunked download
+      final CacheFetchResult chunkedRes = await cache.downloadFile(
+        CacheRequest(
+          url: '$base/chunked.bin',
+          tag: 'v14_chunked',
+          checksumAlgorithm: CacheChecksumAlgorithm.sha256,
+          expectedChecksum: shaV1,
+        ),
+      );
+      expect(chunkedRes.usedChunkedDownload, isTrue);
+      expect(chunkedRes.chunkCount, greaterThanOrEqualTo(2));
+      expect(chunkedRes.entry.sizeBytes, payloadV1.length);
+      expect(chunkedRes.entry.checksum, shaV1);
+      expect(rangeRequests, greaterThanOrEqualTo(2));
+
+      // 2. Pause mid-download -> verify checkpoint -> resume to completion
+      throttleRange = true;
+      final String resumableUrl = '$base/resumable.bin';
+      final Future<CacheFetchResult> pausedFuture = cache.downloadFile(
+        CacheRequest(
+          url: resumableUrl,
+          tag: 'v14_resume',
+          checksumAlgorithm: CacheChecksumAlgorithm.sha256,
+          expectedChecksum: shaV1,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      final bool didPause = await cache.pauseDownload(resumableUrl);
+      expect(didPause, isTrue);
+      try {
+        await pausedFuture;
+      } catch (_) {
+        // Expected PAUSED exception
+      }
+
+      final List<CacheIncompleteDownload> incomplete =
+          await cache.listIncompleteDownloads();
+      expect(incomplete.any((e) => e.url == resumableUrl), isTrue);
+
+      throttleRange = false;
+      final CacheFetchResult resumedRes = await cache.resumeDownload(
+        CacheRequest(
+          url: resumableUrl,
+          tag: 'v14_resume',
+          checksumAlgorithm: CacheChecksumAlgorithm.sha256,
+          expectedChecksum: shaV1,
+        ),
+      );
+      expect(resumedRes.resumedFromPartial, isTrue);
+      expect(resumedRes.entry.sizeBytes, payloadV1.length);
+      expect(resumedRes.entry.checksum, shaV1);
+
+      // 3. Pause -> remote ETag mutates -> resume automatically restarts and validates v2
+      throttleRange = true;
+      final String mutatedUrl = '$base/mutated.bin';
+      final Future<CacheFetchResult> mutatedPausedFuture = cache.downloadFile(
+        CacheRequest(url: mutatedUrl, tag: 'v14_mutate'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await cache.pauseDownload(mutatedUrl);
+      try {
+        await mutatedPausedFuture;
+      } catch (_) {}
+
+      mutateVersion = true;
+      throttleRange = false;
+      final CacheFetchResult mutatedRes = await cache.resumeDownload(
+        CacheRequest(
+          url: mutatedUrl,
+          tag: 'v14_mutate',
+          checksumAlgorithm: CacheChecksumAlgorithm.sha256,
+          expectedChecksum: shaV2,
+        ),
+      );
+      expect(mutatedRes.entry.sizeBytes, payloadV2.length);
+      expect(mutatedRes.entry.checksum, shaV2);
+
+      // 4. Server ignoring Range (200 OK) & 0-byte 416 handling
+      final CacheFetchResult noRangeRes = await cache.downloadFile(
+        CacheRequest(
+          url: '$base/no-range.bin',
+          tag: 'v14_fallback',
+          checksumAlgorithm: CacheChecksumAlgorithm.sha256,
+          expectedChecksum: shaV1,
+        ),
+      );
+      expect(noRangeRes.usedChunkedDownload, isFalse);
+      expect(noRangeRes.entry.checksum, shaV1);
+
+      final CacheFetchResult emptyRes = await cache.downloadFile(
+        CacheRequest(url: '$base/empty.bin', tag: 'v14_empty'),
+      );
+      expect(emptyRes.entry.sizeBytes, 0);
+
+      await server.close(force: true);
+      await cache.clearIncompleteDownloads();
       await cache.clearAll(includePinned: true);
     },
   );

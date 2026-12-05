@@ -300,6 +300,15 @@ struct _XueHuaCacheWireCacheManagerConfig {
   FlValue* default_headers;
   gboolean respect_http_cache_headers;
   gboolean auto_trim_on_write;
+  gboolean enable_chunked_download;
+  int64_t chunk_download_threads;
+  int64_t min_chunked_download_bytes;
+  int64_t chunk_size_bytes;
+  gboolean enable_resumable_download;
+  int64_t max_chunk_retries;
+  int64_t chunk_retry_delay_ms;
+  int64_t incomplete_download_ttl_seconds;
+  int64_t max_total_download_connections;
 };
 
 G_DEFINE_TYPE(XueHuaCacheWireCacheManagerConfig, xue_hua_cache_wire_cache_manager_config, G_TYPE_OBJECT)
@@ -318,7 +327,7 @@ static void xue_hua_cache_wire_cache_manager_config_class_init(XueHuaCacheWireCa
   G_OBJECT_CLASS(klass)->dispose = xue_hua_cache_wire_cache_manager_config_dispose;
 }
 
-XueHuaCacheWireCacheManagerConfig* xue_hua_cache_wire_cache_manager_config_new(int64_t max_disk_cache_bytes, int64_t max_entries, int64_t default_ttl_seconds, XueHuaCacheWireCacheEvictionPolicy eviction_policy, const gchar* cache_subdirectory, int64_t max_concurrent_downloads, int64_t connect_timeout_ms, int64_t read_timeout_ms, FlValue* default_headers, gboolean respect_http_cache_headers, gboolean auto_trim_on_write) {
+XueHuaCacheWireCacheManagerConfig* xue_hua_cache_wire_cache_manager_config_new(int64_t max_disk_cache_bytes, int64_t max_entries, int64_t default_ttl_seconds, XueHuaCacheWireCacheEvictionPolicy eviction_policy, const gchar* cache_subdirectory, int64_t max_concurrent_downloads, int64_t connect_timeout_ms, int64_t read_timeout_ms, FlValue* default_headers, gboolean respect_http_cache_headers, gboolean auto_trim_on_write, gboolean enable_chunked_download, int64_t chunk_download_threads, int64_t min_chunked_download_bytes, int64_t chunk_size_bytes, gboolean enable_resumable_download, int64_t max_chunk_retries, int64_t chunk_retry_delay_ms, int64_t incomplete_download_ttl_seconds, int64_t max_total_download_connections) {
   XueHuaCacheWireCacheManagerConfig* self = XUE_HUA_CACHE_WIRE_CACHE_MANAGER_CONFIG(g_object_new(xue_hua_cache_wire_cache_manager_config_get_type(), nullptr));
   self->max_disk_cache_bytes = max_disk_cache_bytes;
   self->max_entries = max_entries;
@@ -331,6 +340,15 @@ XueHuaCacheWireCacheManagerConfig* xue_hua_cache_wire_cache_manager_config_new(i
   self->default_headers = fl_value_ref(default_headers);
   self->respect_http_cache_headers = respect_http_cache_headers;
   self->auto_trim_on_write = auto_trim_on_write;
+  self->enable_chunked_download = enable_chunked_download;
+  self->chunk_download_threads = chunk_download_threads;
+  self->min_chunked_download_bytes = min_chunked_download_bytes;
+  self->chunk_size_bytes = chunk_size_bytes;
+  self->enable_resumable_download = enable_resumable_download;
+  self->max_chunk_retries = max_chunk_retries;
+  self->chunk_retry_delay_ms = chunk_retry_delay_ms;
+  self->incomplete_download_ttl_seconds = incomplete_download_ttl_seconds;
+  self->max_total_download_connections = max_total_download_connections;
   return self;
 }
 
@@ -389,6 +407,51 @@ gboolean xue_hua_cache_wire_cache_manager_config_get_auto_trim_on_write(XueHuaCa
   return self->auto_trim_on_write;
 }
 
+gboolean xue_hua_cache_wire_cache_manager_config_get_enable_chunked_download(XueHuaCacheWireCacheManagerConfig* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_MANAGER_CONFIG(self), FALSE);
+  return self->enable_chunked_download;
+}
+
+int64_t xue_hua_cache_wire_cache_manager_config_get_chunk_download_threads(XueHuaCacheWireCacheManagerConfig* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_MANAGER_CONFIG(self), 0);
+  return self->chunk_download_threads;
+}
+
+int64_t xue_hua_cache_wire_cache_manager_config_get_min_chunked_download_bytes(XueHuaCacheWireCacheManagerConfig* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_MANAGER_CONFIG(self), 0);
+  return self->min_chunked_download_bytes;
+}
+
+int64_t xue_hua_cache_wire_cache_manager_config_get_chunk_size_bytes(XueHuaCacheWireCacheManagerConfig* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_MANAGER_CONFIG(self), 0);
+  return self->chunk_size_bytes;
+}
+
+gboolean xue_hua_cache_wire_cache_manager_config_get_enable_resumable_download(XueHuaCacheWireCacheManagerConfig* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_MANAGER_CONFIG(self), FALSE);
+  return self->enable_resumable_download;
+}
+
+int64_t xue_hua_cache_wire_cache_manager_config_get_max_chunk_retries(XueHuaCacheWireCacheManagerConfig* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_MANAGER_CONFIG(self), 0);
+  return self->max_chunk_retries;
+}
+
+int64_t xue_hua_cache_wire_cache_manager_config_get_chunk_retry_delay_ms(XueHuaCacheWireCacheManagerConfig* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_MANAGER_CONFIG(self), 0);
+  return self->chunk_retry_delay_ms;
+}
+
+int64_t xue_hua_cache_wire_cache_manager_config_get_incomplete_download_ttl_seconds(XueHuaCacheWireCacheManagerConfig* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_MANAGER_CONFIG(self), 0);
+  return self->incomplete_download_ttl_seconds;
+}
+
+int64_t xue_hua_cache_wire_cache_manager_config_get_max_total_download_connections(XueHuaCacheWireCacheManagerConfig* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_MANAGER_CONFIG(self), 0);
+  return self->max_total_download_connections;
+}
+
 static FlValue* xue_hua_cache_wire_cache_manager_config_to_list(XueHuaCacheWireCacheManagerConfig* self) {
   FlValue* values = fl_value_new_list();
   fl_value_append_take(values, fl_value_new_int(self->max_disk_cache_bytes));
@@ -402,6 +465,15 @@ static FlValue* xue_hua_cache_wire_cache_manager_config_to_list(XueHuaCacheWireC
   fl_value_append_take(values, fl_value_ref(self->default_headers));
   fl_value_append_take(values, fl_value_new_bool(self->respect_http_cache_headers));
   fl_value_append_take(values, fl_value_new_bool(self->auto_trim_on_write));
+  fl_value_append_take(values, fl_value_new_bool(self->enable_chunked_download));
+  fl_value_append_take(values, fl_value_new_int(self->chunk_download_threads));
+  fl_value_append_take(values, fl_value_new_int(self->min_chunked_download_bytes));
+  fl_value_append_take(values, fl_value_new_int(self->chunk_size_bytes));
+  fl_value_append_take(values, fl_value_new_bool(self->enable_resumable_download));
+  fl_value_append_take(values, fl_value_new_int(self->max_chunk_retries));
+  fl_value_append_take(values, fl_value_new_int(self->chunk_retry_delay_ms));
+  fl_value_append_take(values, fl_value_new_int(self->incomplete_download_ttl_seconds));
+  fl_value_append_take(values, fl_value_new_int(self->max_total_download_connections));
   return values;
 }
 
@@ -428,7 +500,25 @@ static XueHuaCacheWireCacheManagerConfig* xue_hua_cache_wire_cache_manager_confi
   gboolean respect_http_cache_headers = fl_value_get_bool(value9);
   FlValue* value10 = fl_value_get_list_value(values, 10);
   gboolean auto_trim_on_write = fl_value_get_bool(value10);
-  return xue_hua_cache_wire_cache_manager_config_new(max_disk_cache_bytes, max_entries, default_ttl_seconds, eviction_policy, cache_subdirectory, max_concurrent_downloads, connect_timeout_ms, read_timeout_ms, default_headers, respect_http_cache_headers, auto_trim_on_write);
+  FlValue* value11 = fl_value_get_list_value(values, 11);
+  gboolean enable_chunked_download = fl_value_get_bool(value11);
+  FlValue* value12 = fl_value_get_list_value(values, 12);
+  int64_t chunk_download_threads = fl_value_get_int(value12);
+  FlValue* value13 = fl_value_get_list_value(values, 13);
+  int64_t min_chunked_download_bytes = fl_value_get_int(value13);
+  FlValue* value14 = fl_value_get_list_value(values, 14);
+  int64_t chunk_size_bytes = fl_value_get_int(value14);
+  FlValue* value15 = fl_value_get_list_value(values, 15);
+  gboolean enable_resumable_download = fl_value_get_bool(value15);
+  FlValue* value16 = fl_value_get_list_value(values, 16);
+  int64_t max_chunk_retries = fl_value_get_int(value16);
+  FlValue* value17 = fl_value_get_list_value(values, 17);
+  int64_t chunk_retry_delay_ms = fl_value_get_int(value17);
+  FlValue* value18 = fl_value_get_list_value(values, 18);
+  int64_t incomplete_download_ttl_seconds = fl_value_get_int(value18);
+  FlValue* value19 = fl_value_get_list_value(values, 19);
+  int64_t max_total_download_connections = fl_value_get_int(value19);
+  return xue_hua_cache_wire_cache_manager_config_new(max_disk_cache_bytes, max_entries, default_ttl_seconds, eviction_policy, cache_subdirectory, max_concurrent_downloads, connect_timeout_ms, read_timeout_ms, default_headers, respect_http_cache_headers, auto_trim_on_write, enable_chunked_download, chunk_download_threads, min_chunked_download_bytes, chunk_size_bytes, enable_resumable_download, max_chunk_retries, chunk_retry_delay_ms, incomplete_download_ttl_seconds, max_total_download_connections);
 }
 
 gboolean xue_hua_cache_wire_cache_manager_config_equals(XueHuaCacheWireCacheManagerConfig* a, XueHuaCacheWireCacheManagerConfig* b) {
@@ -471,6 +561,33 @@ gboolean xue_hua_cache_wire_cache_manager_config_equals(XueHuaCacheWireCacheMana
   if (a->auto_trim_on_write != b->auto_trim_on_write) {
     return FALSE;
   }
+  if (a->enable_chunked_download != b->enable_chunked_download) {
+    return FALSE;
+  }
+  if (a->chunk_download_threads != b->chunk_download_threads) {
+    return FALSE;
+  }
+  if (a->min_chunked_download_bytes != b->min_chunked_download_bytes) {
+    return FALSE;
+  }
+  if (a->chunk_size_bytes != b->chunk_size_bytes) {
+    return FALSE;
+  }
+  if (a->enable_resumable_download != b->enable_resumable_download) {
+    return FALSE;
+  }
+  if (a->max_chunk_retries != b->max_chunk_retries) {
+    return FALSE;
+  }
+  if (a->chunk_retry_delay_ms != b->chunk_retry_delay_ms) {
+    return FALSE;
+  }
+  if (a->incomplete_download_ttl_seconds != b->incomplete_download_ttl_seconds) {
+    return FALSE;
+  }
+  if (a->max_total_download_connections != b->max_total_download_connections) {
+    return FALSE;
+  }
   return TRUE;
 }
 
@@ -488,6 +605,15 @@ guint xue_hua_cache_wire_cache_manager_config_hash(XueHuaCacheWireCacheManagerCo
   result = result * 31 + flpigeon_deep_hash(self->default_headers);
   result = result * 31 + static_cast<guint>(self->respect_http_cache_headers);
   result = result * 31 + static_cast<guint>(self->auto_trim_on_write);
+  result = result * 31 + static_cast<guint>(self->enable_chunked_download);
+  result = result * 31 + static_cast<guint>(self->chunk_download_threads);
+  result = result * 31 + static_cast<guint>(self->min_chunked_download_bytes);
+  result = result * 31 + static_cast<guint>(self->chunk_size_bytes);
+  result = result * 31 + static_cast<guint>(self->enable_resumable_download);
+  result = result * 31 + static_cast<guint>(self->max_chunk_retries);
+  result = result * 31 + static_cast<guint>(self->chunk_retry_delay_ms);
+  result = result * 31 + static_cast<guint>(self->incomplete_download_ttl_seconds);
+  result = result * 31 + static_cast<guint>(self->max_total_download_connections);
   return result;
 }
 
@@ -528,6 +654,24 @@ gchar* xue_hua_cache_wire_cache_manager_config_to_string(XueHuaCacheWireCacheMan
   g_string_append(str, self->respect_http_cache_headers ? "true" : "false");
   g_string_append(str, ", auto_trim_on_write: ");
   g_string_append(str, self->auto_trim_on_write ? "true" : "false");
+  g_string_append(str, ", enable_chunked_download: ");
+  g_string_append(str, self->enable_chunked_download ? "true" : "false");
+  g_string_append(str, ", chunk_download_threads: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->chunk_download_threads);
+  g_string_append(str, ", min_chunked_download_bytes: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->min_chunked_download_bytes);
+  g_string_append(str, ", chunk_size_bytes: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->chunk_size_bytes);
+  g_string_append(str, ", enable_resumable_download: ");
+  g_string_append(str, self->enable_resumable_download ? "true" : "false");
+  g_string_append(str, ", max_chunk_retries: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->max_chunk_retries);
+  g_string_append(str, ", chunk_retry_delay_ms: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->chunk_retry_delay_ms);
+  g_string_append(str, ", incomplete_download_ttl_seconds: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->incomplete_download_ttl_seconds);
+  g_string_append(str, ", max_total_download_connections: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->max_total_download_connections);
   g_string_append(str, ")");
   return g_string_free(str, FALSE);
 }
@@ -546,6 +690,10 @@ struct _XueHuaCacheWireCacheRequest {
   gboolean pinned;
   XueHuaCacheWireCacheChecksumAlgorithm checksum_algorithm;
   gchar* expected_checksum;
+  gboolean* enable_chunked_download;
+  int64_t* chunk_download_threads;
+  int64_t* chunk_size_bytes;
+  gboolean* enable_resumable_download;
 };
 
 G_DEFINE_TYPE(XueHuaCacheWireCacheRequest, xue_hua_cache_wire_cache_request, G_TYPE_OBJECT)
@@ -559,6 +707,10 @@ static void xue_hua_cache_wire_cache_request_dispose(GObject* object) {
   g_clear_pointer(&self->headers, fl_value_unref);
   g_clear_pointer(&self->ttl_seconds, g_free);
   g_clear_pointer(&self->expected_checksum, g_free);
+  g_clear_pointer(&self->enable_chunked_download, g_free);
+  g_clear_pointer(&self->chunk_download_threads, g_free);
+  g_clear_pointer(&self->chunk_size_bytes, g_free);
+  g_clear_pointer(&self->enable_resumable_download, g_free);
   G_OBJECT_CLASS(xue_hua_cache_wire_cache_request_parent_class)->dispose(object);
 }
 
@@ -569,7 +721,7 @@ static void xue_hua_cache_wire_cache_request_class_init(XueHuaCacheWireCacheRequ
   G_OBJECT_CLASS(klass)->dispose = xue_hua_cache_wire_cache_request_dispose;
 }
 
-XueHuaCacheWireCacheRequest* xue_hua_cache_wire_cache_request_new(const gchar* url, const gchar* custom_key, const gchar* tag, const gchar* file_extension, FlValue* headers, int64_t* ttl_seconds, gboolean force_refresh, gboolean fallback_to_cache_on_error, gboolean pinned, XueHuaCacheWireCacheChecksumAlgorithm checksum_algorithm, const gchar* expected_checksum) {
+XueHuaCacheWireCacheRequest* xue_hua_cache_wire_cache_request_new(const gchar* url, const gchar* custom_key, const gchar* tag, const gchar* file_extension, FlValue* headers, int64_t* ttl_seconds, gboolean force_refresh, gboolean fallback_to_cache_on_error, gboolean pinned, XueHuaCacheWireCacheChecksumAlgorithm checksum_algorithm, const gchar* expected_checksum, gboolean* enable_chunked_download, int64_t* chunk_download_threads, int64_t* chunk_size_bytes, gboolean* enable_resumable_download) {
   XueHuaCacheWireCacheRequest* self = XUE_HUA_CACHE_WIRE_CACHE_REQUEST(g_object_new(xue_hua_cache_wire_cache_request_get_type(), nullptr));
   self->url = g_strdup(url);
   if (custom_key != nullptr) {
@@ -607,6 +759,34 @@ XueHuaCacheWireCacheRequest* xue_hua_cache_wire_cache_request_new(const gchar* u
   }
   else {
     self->expected_checksum = nullptr;
+  }
+  if (enable_chunked_download != nullptr) {
+    self->enable_chunked_download = static_cast<gboolean*>(malloc(sizeof(gboolean)));
+    *self->enable_chunked_download = *enable_chunked_download;
+  }
+  else {
+    self->enable_chunked_download = nullptr;
+  }
+  if (chunk_download_threads != nullptr) {
+    self->chunk_download_threads = static_cast<int64_t*>(malloc(sizeof(int64_t)));
+    *self->chunk_download_threads = *chunk_download_threads;
+  }
+  else {
+    self->chunk_download_threads = nullptr;
+  }
+  if (chunk_size_bytes != nullptr) {
+    self->chunk_size_bytes = static_cast<int64_t*>(malloc(sizeof(int64_t)));
+    *self->chunk_size_bytes = *chunk_size_bytes;
+  }
+  else {
+    self->chunk_size_bytes = nullptr;
+  }
+  if (enable_resumable_download != nullptr) {
+    self->enable_resumable_download = static_cast<gboolean*>(malloc(sizeof(gboolean)));
+    *self->enable_resumable_download = *enable_resumable_download;
+  }
+  else {
+    self->enable_resumable_download = nullptr;
   }
   return self;
 }
@@ -666,6 +846,26 @@ const gchar* xue_hua_cache_wire_cache_request_get_expected_checksum(XueHuaCacheW
   return self->expected_checksum;
 }
 
+gboolean* xue_hua_cache_wire_cache_request_get_enable_chunked_download(XueHuaCacheWireCacheRequest* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_REQUEST(self), nullptr);
+  return self->enable_chunked_download;
+}
+
+int64_t* xue_hua_cache_wire_cache_request_get_chunk_download_threads(XueHuaCacheWireCacheRequest* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_REQUEST(self), nullptr);
+  return self->chunk_download_threads;
+}
+
+int64_t* xue_hua_cache_wire_cache_request_get_chunk_size_bytes(XueHuaCacheWireCacheRequest* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_REQUEST(self), nullptr);
+  return self->chunk_size_bytes;
+}
+
+gboolean* xue_hua_cache_wire_cache_request_get_enable_resumable_download(XueHuaCacheWireCacheRequest* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_REQUEST(self), nullptr);
+  return self->enable_resumable_download;
+}
+
 static FlValue* xue_hua_cache_wire_cache_request_to_list(XueHuaCacheWireCacheRequest* self) {
   FlValue* values = fl_value_new_list();
   fl_value_append_take(values, fl_value_new_string(self->url));
@@ -679,6 +879,10 @@ static FlValue* xue_hua_cache_wire_cache_request_to_list(XueHuaCacheWireCacheReq
   fl_value_append_take(values, fl_value_new_bool(self->pinned));
   fl_value_append_take(values, fl_value_new_custom(xue_hua_cache_wire_cache_checksum_algorithm_type_id, fl_value_new_int(self->checksum_algorithm), (GDestroyNotify)fl_value_unref));
   fl_value_append_take(values, self->expected_checksum != nullptr ? fl_value_new_string(self->expected_checksum) : fl_value_new_null());
+  fl_value_append_take(values, self->enable_chunked_download != nullptr ? fl_value_new_bool(*self->enable_chunked_download) : fl_value_new_null());
+  fl_value_append_take(values, self->chunk_download_threads != nullptr ? fl_value_new_int(*self->chunk_download_threads) : fl_value_new_null());
+  fl_value_append_take(values, self->chunk_size_bytes != nullptr ? fl_value_new_int(*self->chunk_size_bytes) : fl_value_new_null());
+  fl_value_append_take(values, self->enable_resumable_download != nullptr ? fl_value_new_bool(*self->enable_resumable_download) : fl_value_new_null());
   return values;
 }
 
@@ -722,7 +926,35 @@ static XueHuaCacheWireCacheRequest* xue_hua_cache_wire_cache_request_new_from_li
   if (fl_value_get_type(value10) != FL_VALUE_TYPE_NULL) {
     expected_checksum = fl_value_get_string(value10);
   }
-  return xue_hua_cache_wire_cache_request_new(url, custom_key, tag, file_extension, headers, ttl_seconds, force_refresh, fallback_to_cache_on_error, pinned, checksum_algorithm, expected_checksum);
+  FlValue* value11 = fl_value_get_list_value(values, 11);
+  gboolean* enable_chunked_download = nullptr;
+  gboolean enable_chunked_download_value;
+  if (fl_value_get_type(value11) != FL_VALUE_TYPE_NULL) {
+    enable_chunked_download_value = fl_value_get_bool(value11);
+    enable_chunked_download = &enable_chunked_download_value;
+  }
+  FlValue* value12 = fl_value_get_list_value(values, 12);
+  int64_t* chunk_download_threads = nullptr;
+  int64_t chunk_download_threads_value;
+  if (fl_value_get_type(value12) != FL_VALUE_TYPE_NULL) {
+    chunk_download_threads_value = fl_value_get_int(value12);
+    chunk_download_threads = &chunk_download_threads_value;
+  }
+  FlValue* value13 = fl_value_get_list_value(values, 13);
+  int64_t* chunk_size_bytes = nullptr;
+  int64_t chunk_size_bytes_value;
+  if (fl_value_get_type(value13) != FL_VALUE_TYPE_NULL) {
+    chunk_size_bytes_value = fl_value_get_int(value13);
+    chunk_size_bytes = &chunk_size_bytes_value;
+  }
+  FlValue* value14 = fl_value_get_list_value(values, 14);
+  gboolean* enable_resumable_download = nullptr;
+  gboolean enable_resumable_download_value;
+  if (fl_value_get_type(value14) != FL_VALUE_TYPE_NULL) {
+    enable_resumable_download_value = fl_value_get_bool(value14);
+    enable_resumable_download = &enable_resumable_download_value;
+  }
+  return xue_hua_cache_wire_cache_request_new(url, custom_key, tag, file_extension, headers, ttl_seconds, force_refresh, fallback_to_cache_on_error, pinned, checksum_algorithm, expected_checksum, enable_chunked_download, chunk_download_threads, chunk_size_bytes, enable_resumable_download);
 }
 
 gboolean xue_hua_cache_wire_cache_request_equals(XueHuaCacheWireCacheRequest* a, XueHuaCacheWireCacheRequest* b) {
@@ -768,6 +1000,30 @@ gboolean xue_hua_cache_wire_cache_request_equals(XueHuaCacheWireCacheRequest* a,
   if (g_strcmp0(a->expected_checksum, b->expected_checksum) != 0) {
     return FALSE;
   }
+  if ((a->enable_chunked_download == nullptr) != (b->enable_chunked_download == nullptr)) {
+    return FALSE;
+  }
+  if (a->enable_chunked_download != nullptr && *a->enable_chunked_download != *b->enable_chunked_download) {
+    return FALSE;
+  }
+  if ((a->chunk_download_threads == nullptr) != (b->chunk_download_threads == nullptr)) {
+    return FALSE;
+  }
+  if (a->chunk_download_threads != nullptr && *a->chunk_download_threads != *b->chunk_download_threads) {
+    return FALSE;
+  }
+  if ((a->chunk_size_bytes == nullptr) != (b->chunk_size_bytes == nullptr)) {
+    return FALSE;
+  }
+  if (a->chunk_size_bytes != nullptr && *a->chunk_size_bytes != *b->chunk_size_bytes) {
+    return FALSE;
+  }
+  if ((a->enable_resumable_download == nullptr) != (b->enable_resumable_download == nullptr)) {
+    return FALSE;
+  }
+  if (a->enable_resumable_download != nullptr && *a->enable_resumable_download != *b->enable_resumable_download) {
+    return FALSE;
+  }
   return TRUE;
 }
 
@@ -785,6 +1041,10 @@ guint xue_hua_cache_wire_cache_request_hash(XueHuaCacheWireCacheRequest* self) {
   result = result * 31 + static_cast<guint>(self->pinned);
   result = result * 31 + static_cast<guint>(self->checksum_algorithm);
   result = result * 31 + (self->expected_checksum != nullptr ? g_str_hash(self->expected_checksum) : 0);
+  result = result * 31 + (self->enable_chunked_download != nullptr ? static_cast<guint>(*self->enable_chunked_download) : 0);
+  result = result * 31 + (self->chunk_download_threads != nullptr ? static_cast<guint>(*self->chunk_download_threads) : 0);
+  result = result * 31 + (self->chunk_size_bytes != nullptr ? static_cast<guint>(*self->chunk_size_bytes) : 0);
+  result = result * 31 + (self->enable_resumable_download != nullptr ? static_cast<guint>(*self->enable_resumable_download) : 0);
   return result;
 }
 
@@ -846,6 +1106,34 @@ gchar* xue_hua_cache_wire_cache_request_to_string(XueHuaCacheWireCacheRequest* s
   g_string_append(str, ", expected_checksum: ");
   if (self->expected_checksum != nullptr) {
     g_string_append_printf(str, "\"%s\"", self->expected_checksum);
+  }
+  else {
+    g_string_append(str, "null");
+  }
+  g_string_append(str, ", enable_chunked_download: ");
+  if (self->enable_chunked_download != nullptr) {
+    g_string_append(str, *self->enable_chunked_download ? "true" : "false");
+  }
+  else {
+    g_string_append(str, "null");
+  }
+  g_string_append(str, ", chunk_download_threads: ");
+  if (self->chunk_download_threads != nullptr) {
+    g_string_append_printf(str, "%" G_GINT64_FORMAT, *self->chunk_download_threads);
+  }
+  else {
+    g_string_append(str, "null");
+  }
+  g_string_append(str, ", chunk_size_bytes: ");
+  if (self->chunk_size_bytes != nullptr) {
+    g_string_append_printf(str, "%" G_GINT64_FORMAT, *self->chunk_size_bytes);
+  }
+  else {
+    g_string_append(str, "null");
+  }
+  g_string_append(str, ", enable_resumable_download: ");
+  if (self->enable_resumable_download != nullptr) {
+    g_string_append(str, *self->enable_resumable_download ? "true" : "false");
   }
   else {
     g_string_append(str, "null");
@@ -1245,6 +1533,10 @@ struct _XueHuaCacheWireCacheFetchResult {
   XueHuaCacheWireCacheResultSource source;
   int64_t* http_status_code;
   int64_t elapsed_ms;
+  gboolean used_chunked_download;
+  gboolean resumed_from_partial;
+  int64_t chunk_count;
+  int64_t threads_used;
 };
 
 G_DEFINE_TYPE(XueHuaCacheWireCacheFetchResult, xue_hua_cache_wire_cache_fetch_result, G_TYPE_OBJECT)
@@ -1263,7 +1555,7 @@ static void xue_hua_cache_wire_cache_fetch_result_class_init(XueHuaCacheWireCach
   G_OBJECT_CLASS(klass)->dispose = xue_hua_cache_wire_cache_fetch_result_dispose;
 }
 
-XueHuaCacheWireCacheFetchResult* xue_hua_cache_wire_cache_fetch_result_new(XueHuaCacheWireCacheEntry* entry, XueHuaCacheWireCacheResultSource source, int64_t* http_status_code, int64_t elapsed_ms) {
+XueHuaCacheWireCacheFetchResult* xue_hua_cache_wire_cache_fetch_result_new(XueHuaCacheWireCacheEntry* entry, XueHuaCacheWireCacheResultSource source, int64_t* http_status_code, int64_t elapsed_ms, gboolean used_chunked_download, gboolean resumed_from_partial, int64_t chunk_count, int64_t threads_used) {
   XueHuaCacheWireCacheFetchResult* self = XUE_HUA_CACHE_WIRE_CACHE_FETCH_RESULT(g_object_new(xue_hua_cache_wire_cache_fetch_result_get_type(), nullptr));
   if (entry != nullptr) {
     self->entry = XUE_HUA_CACHE_WIRE_CACHE_ENTRY(g_object_ref(entry));
@@ -1280,6 +1572,10 @@ XueHuaCacheWireCacheFetchResult* xue_hua_cache_wire_cache_fetch_result_new(XueHu
     self->http_status_code = nullptr;
   }
   self->elapsed_ms = elapsed_ms;
+  self->used_chunked_download = used_chunked_download;
+  self->resumed_from_partial = resumed_from_partial;
+  self->chunk_count = chunk_count;
+  self->threads_used = threads_used;
   return self;
 }
 
@@ -1303,12 +1599,36 @@ int64_t xue_hua_cache_wire_cache_fetch_result_get_elapsed_ms(XueHuaCacheWireCach
   return self->elapsed_ms;
 }
 
+gboolean xue_hua_cache_wire_cache_fetch_result_get_used_chunked_download(XueHuaCacheWireCacheFetchResult* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_FETCH_RESULT(self), FALSE);
+  return self->used_chunked_download;
+}
+
+gboolean xue_hua_cache_wire_cache_fetch_result_get_resumed_from_partial(XueHuaCacheWireCacheFetchResult* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_FETCH_RESULT(self), FALSE);
+  return self->resumed_from_partial;
+}
+
+int64_t xue_hua_cache_wire_cache_fetch_result_get_chunk_count(XueHuaCacheWireCacheFetchResult* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_FETCH_RESULT(self), 0);
+  return self->chunk_count;
+}
+
+int64_t xue_hua_cache_wire_cache_fetch_result_get_threads_used(XueHuaCacheWireCacheFetchResult* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_FETCH_RESULT(self), 0);
+  return self->threads_used;
+}
+
 static FlValue* xue_hua_cache_wire_cache_fetch_result_to_list(XueHuaCacheWireCacheFetchResult* self) {
   FlValue* values = fl_value_new_list();
   fl_value_append_take(values, self->entry != nullptr ? fl_value_new_custom_object(xue_hua_cache_wire_cache_entry_type_id, G_OBJECT(self->entry)) : fl_value_new_null());
   fl_value_append_take(values, fl_value_new_custom(xue_hua_cache_wire_cache_result_source_type_id, fl_value_new_int(self->source), (GDestroyNotify)fl_value_unref));
   fl_value_append_take(values, self->http_status_code != nullptr ? fl_value_new_int(*self->http_status_code) : fl_value_new_null());
   fl_value_append_take(values, fl_value_new_int(self->elapsed_ms));
+  fl_value_append_take(values, fl_value_new_bool(self->used_chunked_download));
+  fl_value_append_take(values, fl_value_new_bool(self->resumed_from_partial));
+  fl_value_append_take(values, fl_value_new_int(self->chunk_count));
+  fl_value_append_take(values, fl_value_new_int(self->threads_used));
   return values;
 }
 
@@ -1329,7 +1649,15 @@ static XueHuaCacheWireCacheFetchResult* xue_hua_cache_wire_cache_fetch_result_ne
   }
   FlValue* value3 = fl_value_get_list_value(values, 3);
   int64_t elapsed_ms = fl_value_get_int(value3);
-  return xue_hua_cache_wire_cache_fetch_result_new(entry, source, http_status_code, elapsed_ms);
+  FlValue* value4 = fl_value_get_list_value(values, 4);
+  gboolean used_chunked_download = fl_value_get_bool(value4);
+  FlValue* value5 = fl_value_get_list_value(values, 5);
+  gboolean resumed_from_partial = fl_value_get_bool(value5);
+  FlValue* value6 = fl_value_get_list_value(values, 6);
+  int64_t chunk_count = fl_value_get_int(value6);
+  FlValue* value7 = fl_value_get_list_value(values, 7);
+  int64_t threads_used = fl_value_get_int(value7);
+  return xue_hua_cache_wire_cache_fetch_result_new(entry, source, http_status_code, elapsed_ms, used_chunked_download, resumed_from_partial, chunk_count, threads_used);
 }
 
 gboolean xue_hua_cache_wire_cache_fetch_result_equals(XueHuaCacheWireCacheFetchResult* a, XueHuaCacheWireCacheFetchResult* b) {
@@ -1354,6 +1682,18 @@ gboolean xue_hua_cache_wire_cache_fetch_result_equals(XueHuaCacheWireCacheFetchR
   if (a->elapsed_ms != b->elapsed_ms) {
     return FALSE;
   }
+  if (a->used_chunked_download != b->used_chunked_download) {
+    return FALSE;
+  }
+  if (a->resumed_from_partial != b->resumed_from_partial) {
+    return FALSE;
+  }
+  if (a->chunk_count != b->chunk_count) {
+    return FALSE;
+  }
+  if (a->threads_used != b->threads_used) {
+    return FALSE;
+  }
   return TRUE;
 }
 
@@ -1364,6 +1704,10 @@ guint xue_hua_cache_wire_cache_fetch_result_hash(XueHuaCacheWireCacheFetchResult
   result = result * 31 + static_cast<guint>(self->source);
   result = result * 31 + (self->http_status_code != nullptr ? static_cast<guint>(*self->http_status_code) : 0);
   result = result * 31 + static_cast<guint>(self->elapsed_ms);
+  result = result * 31 + static_cast<guint>(self->used_chunked_download);
+  result = result * 31 + static_cast<guint>(self->resumed_from_partial);
+  result = result * 31 + static_cast<guint>(self->chunk_count);
+  result = result * 31 + static_cast<guint>(self->threads_used);
   return result;
 }
 
@@ -1390,6 +1734,14 @@ gchar* xue_hua_cache_wire_cache_fetch_result_to_string(XueHuaCacheWireCacheFetch
   }
   g_string_append(str, ", elapsed_ms: ");
   g_string_append_printf(str, "%" G_GINT64_FORMAT, self->elapsed_ms);
+  g_string_append(str, ", used_chunked_download: ");
+  g_string_append(str, self->used_chunked_download ? "true" : "false");
+  g_string_append(str, ", resumed_from_partial: ");
+  g_string_append(str, self->resumed_from_partial ? "true" : "false");
+  g_string_append(str, ", chunk_count: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->chunk_count);
+  g_string_append(str, ", threads_used: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->threads_used);
   g_string_append(str, ")");
   return g_string_free(str, FALSE);
 }
@@ -1404,6 +1756,12 @@ struct _XueHuaCacheWireCacheProgressEvent {
   int64_t total_bytes;
   gchar* file_path;
   gchar* error_message;
+  int64_t speed_bytes_per_second;
+  int64_t active_threads;
+  int64_t completed_chunks;
+  int64_t total_chunks;
+  gboolean is_chunked;
+  gboolean is_resumed;
 };
 
 G_DEFINE_TYPE(XueHuaCacheWireCacheProgressEvent, xue_hua_cache_wire_cache_progress_event, G_TYPE_OBJECT)
@@ -1424,7 +1782,7 @@ static void xue_hua_cache_wire_cache_progress_event_class_init(XueHuaCacheWireCa
   G_OBJECT_CLASS(klass)->dispose = xue_hua_cache_wire_cache_progress_event_dispose;
 }
 
-XueHuaCacheWireCacheProgressEvent* xue_hua_cache_wire_cache_progress_event_new(const gchar* key, const gchar* url, XueHuaCacheWireCacheTransferState state, int64_t bytes_received, int64_t total_bytes, const gchar* file_path, const gchar* error_message) {
+XueHuaCacheWireCacheProgressEvent* xue_hua_cache_wire_cache_progress_event_new(const gchar* key, const gchar* url, XueHuaCacheWireCacheTransferState state, int64_t bytes_received, int64_t total_bytes, const gchar* file_path, const gchar* error_message, int64_t speed_bytes_per_second, int64_t active_threads, int64_t completed_chunks, int64_t total_chunks, gboolean is_chunked, gboolean is_resumed) {
   XueHuaCacheWireCacheProgressEvent* self = XUE_HUA_CACHE_WIRE_CACHE_PROGRESS_EVENT(g_object_new(xue_hua_cache_wire_cache_progress_event_get_type(), nullptr));
   self->key = g_strdup(key);
   self->url = g_strdup(url);
@@ -1443,6 +1801,12 @@ XueHuaCacheWireCacheProgressEvent* xue_hua_cache_wire_cache_progress_event_new(c
   else {
     self->error_message = nullptr;
   }
+  self->speed_bytes_per_second = speed_bytes_per_second;
+  self->active_threads = active_threads;
+  self->completed_chunks = completed_chunks;
+  self->total_chunks = total_chunks;
+  self->is_chunked = is_chunked;
+  self->is_resumed = is_resumed;
   return self;
 }
 
@@ -1481,6 +1845,36 @@ const gchar* xue_hua_cache_wire_cache_progress_event_get_error_message(XueHuaCac
   return self->error_message;
 }
 
+int64_t xue_hua_cache_wire_cache_progress_event_get_speed_bytes_per_second(XueHuaCacheWireCacheProgressEvent* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_PROGRESS_EVENT(self), 0);
+  return self->speed_bytes_per_second;
+}
+
+int64_t xue_hua_cache_wire_cache_progress_event_get_active_threads(XueHuaCacheWireCacheProgressEvent* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_PROGRESS_EVENT(self), 0);
+  return self->active_threads;
+}
+
+int64_t xue_hua_cache_wire_cache_progress_event_get_completed_chunks(XueHuaCacheWireCacheProgressEvent* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_PROGRESS_EVENT(self), 0);
+  return self->completed_chunks;
+}
+
+int64_t xue_hua_cache_wire_cache_progress_event_get_total_chunks(XueHuaCacheWireCacheProgressEvent* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_PROGRESS_EVENT(self), 0);
+  return self->total_chunks;
+}
+
+gboolean xue_hua_cache_wire_cache_progress_event_get_is_chunked(XueHuaCacheWireCacheProgressEvent* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_PROGRESS_EVENT(self), FALSE);
+  return self->is_chunked;
+}
+
+gboolean xue_hua_cache_wire_cache_progress_event_get_is_resumed(XueHuaCacheWireCacheProgressEvent* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_PROGRESS_EVENT(self), FALSE);
+  return self->is_resumed;
+}
+
 static FlValue* xue_hua_cache_wire_cache_progress_event_to_list(XueHuaCacheWireCacheProgressEvent* self) {
   FlValue* values = fl_value_new_list();
   fl_value_append_take(values, fl_value_new_string(self->key));
@@ -1490,6 +1884,12 @@ static FlValue* xue_hua_cache_wire_cache_progress_event_to_list(XueHuaCacheWireC
   fl_value_append_take(values, fl_value_new_int(self->total_bytes));
   fl_value_append_take(values, self->file_path != nullptr ? fl_value_new_string(self->file_path) : fl_value_new_null());
   fl_value_append_take(values, self->error_message != nullptr ? fl_value_new_string(self->error_message) : fl_value_new_null());
+  fl_value_append_take(values, fl_value_new_int(self->speed_bytes_per_second));
+  fl_value_append_take(values, fl_value_new_int(self->active_threads));
+  fl_value_append_take(values, fl_value_new_int(self->completed_chunks));
+  fl_value_append_take(values, fl_value_new_int(self->total_chunks));
+  fl_value_append_take(values, fl_value_new_bool(self->is_chunked));
+  fl_value_append_take(values, fl_value_new_bool(self->is_resumed));
   return values;
 }
 
@@ -1514,7 +1914,19 @@ static XueHuaCacheWireCacheProgressEvent* xue_hua_cache_wire_cache_progress_even
   if (fl_value_get_type(value6) != FL_VALUE_TYPE_NULL) {
     error_message = fl_value_get_string(value6);
   }
-  return xue_hua_cache_wire_cache_progress_event_new(key, url, state, bytes_received, total_bytes, file_path, error_message);
+  FlValue* value7 = fl_value_get_list_value(values, 7);
+  int64_t speed_bytes_per_second = fl_value_get_int(value7);
+  FlValue* value8 = fl_value_get_list_value(values, 8);
+  int64_t active_threads = fl_value_get_int(value8);
+  FlValue* value9 = fl_value_get_list_value(values, 9);
+  int64_t completed_chunks = fl_value_get_int(value9);
+  FlValue* value10 = fl_value_get_list_value(values, 10);
+  int64_t total_chunks = fl_value_get_int(value10);
+  FlValue* value11 = fl_value_get_list_value(values, 11);
+  gboolean is_chunked = fl_value_get_bool(value11);
+  FlValue* value12 = fl_value_get_list_value(values, 12);
+  gboolean is_resumed = fl_value_get_bool(value12);
+  return xue_hua_cache_wire_cache_progress_event_new(key, url, state, bytes_received, total_bytes, file_path, error_message, speed_bytes_per_second, active_threads, completed_chunks, total_chunks, is_chunked, is_resumed);
 }
 
 gboolean xue_hua_cache_wire_cache_progress_event_equals(XueHuaCacheWireCacheProgressEvent* a, XueHuaCacheWireCacheProgressEvent* b) {
@@ -1545,6 +1957,24 @@ gboolean xue_hua_cache_wire_cache_progress_event_equals(XueHuaCacheWireCacheProg
   if (g_strcmp0(a->error_message, b->error_message) != 0) {
     return FALSE;
   }
+  if (a->speed_bytes_per_second != b->speed_bytes_per_second) {
+    return FALSE;
+  }
+  if (a->active_threads != b->active_threads) {
+    return FALSE;
+  }
+  if (a->completed_chunks != b->completed_chunks) {
+    return FALSE;
+  }
+  if (a->total_chunks != b->total_chunks) {
+    return FALSE;
+  }
+  if (a->is_chunked != b->is_chunked) {
+    return FALSE;
+  }
+  if (a->is_resumed != b->is_resumed) {
+    return FALSE;
+  }
   return TRUE;
 }
 
@@ -1558,6 +1988,12 @@ guint xue_hua_cache_wire_cache_progress_event_hash(XueHuaCacheWireCacheProgressE
   result = result * 31 + static_cast<guint>(self->total_bytes);
   result = result * 31 + (self->file_path != nullptr ? g_str_hash(self->file_path) : 0);
   result = result * 31 + (self->error_message != nullptr ? g_str_hash(self->error_message) : 0);
+  result = result * 31 + static_cast<guint>(self->speed_bytes_per_second);
+  result = result * 31 + static_cast<guint>(self->active_threads);
+  result = result * 31 + static_cast<guint>(self->completed_chunks);
+  result = result * 31 + static_cast<guint>(self->total_chunks);
+  result = result * 31 + static_cast<guint>(self->is_chunked);
+  result = result * 31 + static_cast<guint>(self->is_resumed);
   return result;
 }
 
@@ -1598,6 +2034,274 @@ gchar* xue_hua_cache_wire_cache_progress_event_to_string(XueHuaCacheWireCachePro
   else {
     g_string_append(str, "null");
   }
+  g_string_append(str, ", speed_bytes_per_second: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->speed_bytes_per_second);
+  g_string_append(str, ", active_threads: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->active_threads);
+  g_string_append(str, ", completed_chunks: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->completed_chunks);
+  g_string_append(str, ", total_chunks: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->total_chunks);
+  g_string_append(str, ", is_chunked: ");
+  g_string_append(str, self->is_chunked ? "true" : "false");
+  g_string_append(str, ", is_resumed: ");
+  g_string_append(str, self->is_resumed ? "true" : "false");
+  g_string_append(str, ")");
+  return g_string_free(str, FALSE);
+}
+
+struct _XueHuaCacheWireCacheIncompleteDownload {
+  GObject parent_instance;
+
+  gchar* key;
+  gchar* url;
+  int64_t total_bytes;
+  int64_t downloaded_bytes;
+  int64_t total_chunks;
+  int64_t completed_chunks;
+  gchar* e_tag;
+  gchar* last_modified;
+  int64_t updated_at_ms;
+  int64_t expires_at_ms;
+};
+
+G_DEFINE_TYPE(XueHuaCacheWireCacheIncompleteDownload, xue_hua_cache_wire_cache_incomplete_download, G_TYPE_OBJECT)
+
+static void xue_hua_cache_wire_cache_incomplete_download_dispose(GObject* object) {
+  XueHuaCacheWireCacheIncompleteDownload* self = XUE_HUA_CACHE_WIRE_CACHE_INCOMPLETE_DOWNLOAD(object);
+  g_clear_pointer(&self->key, g_free);
+  g_clear_pointer(&self->url, g_free);
+  g_clear_pointer(&self->e_tag, g_free);
+  g_clear_pointer(&self->last_modified, g_free);
+  G_OBJECT_CLASS(xue_hua_cache_wire_cache_incomplete_download_parent_class)->dispose(object);
+}
+
+static void xue_hua_cache_wire_cache_incomplete_download_init(XueHuaCacheWireCacheIncompleteDownload* self) {
+}
+
+static void xue_hua_cache_wire_cache_incomplete_download_class_init(XueHuaCacheWireCacheIncompleteDownloadClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = xue_hua_cache_wire_cache_incomplete_download_dispose;
+}
+
+XueHuaCacheWireCacheIncompleteDownload* xue_hua_cache_wire_cache_incomplete_download_new(const gchar* key, const gchar* url, int64_t total_bytes, int64_t downloaded_bytes, int64_t total_chunks, int64_t completed_chunks, const gchar* e_tag, const gchar* last_modified, int64_t updated_at_ms, int64_t expires_at_ms) {
+  XueHuaCacheWireCacheIncompleteDownload* self = XUE_HUA_CACHE_WIRE_CACHE_INCOMPLETE_DOWNLOAD(g_object_new(xue_hua_cache_wire_cache_incomplete_download_get_type(), nullptr));
+  self->key = g_strdup(key);
+  self->url = g_strdup(url);
+  self->total_bytes = total_bytes;
+  self->downloaded_bytes = downloaded_bytes;
+  self->total_chunks = total_chunks;
+  self->completed_chunks = completed_chunks;
+  if (e_tag != nullptr) {
+    self->e_tag = g_strdup(e_tag);
+  }
+  else {
+    self->e_tag = nullptr;
+  }
+  if (last_modified != nullptr) {
+    self->last_modified = g_strdup(last_modified);
+  }
+  else {
+    self->last_modified = nullptr;
+  }
+  self->updated_at_ms = updated_at_ms;
+  self->expires_at_ms = expires_at_ms;
+  return self;
+}
+
+const gchar* xue_hua_cache_wire_cache_incomplete_download_get_key(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), nullptr);
+  return self->key;
+}
+
+const gchar* xue_hua_cache_wire_cache_incomplete_download_get_url(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), nullptr);
+  return self->url;
+}
+
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_total_bytes(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), 0);
+  return self->total_bytes;
+}
+
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_downloaded_bytes(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), 0);
+  return self->downloaded_bytes;
+}
+
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_total_chunks(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), 0);
+  return self->total_chunks;
+}
+
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_completed_chunks(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), 0);
+  return self->completed_chunks;
+}
+
+const gchar* xue_hua_cache_wire_cache_incomplete_download_get_e_tag(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), nullptr);
+  return self->e_tag;
+}
+
+const gchar* xue_hua_cache_wire_cache_incomplete_download_get_last_modified(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), nullptr);
+  return self->last_modified;
+}
+
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_updated_at_ms(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), 0);
+  return self->updated_at_ms;
+}
+
+int64_t xue_hua_cache_wire_cache_incomplete_download_get_expires_at_ms(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), 0);
+  return self->expires_at_ms;
+}
+
+static FlValue* xue_hua_cache_wire_cache_incomplete_download_to_list(XueHuaCacheWireCacheIncompleteDownload* self) {
+  FlValue* values = fl_value_new_list();
+  fl_value_append_take(values, fl_value_new_string(self->key));
+  fl_value_append_take(values, fl_value_new_string(self->url));
+  fl_value_append_take(values, fl_value_new_int(self->total_bytes));
+  fl_value_append_take(values, fl_value_new_int(self->downloaded_bytes));
+  fl_value_append_take(values, fl_value_new_int(self->total_chunks));
+  fl_value_append_take(values, fl_value_new_int(self->completed_chunks));
+  fl_value_append_take(values, self->e_tag != nullptr ? fl_value_new_string(self->e_tag) : fl_value_new_null());
+  fl_value_append_take(values, self->last_modified != nullptr ? fl_value_new_string(self->last_modified) : fl_value_new_null());
+  fl_value_append_take(values, fl_value_new_int(self->updated_at_ms));
+  fl_value_append_take(values, fl_value_new_int(self->expires_at_ms));
+  return values;
+}
+
+static XueHuaCacheWireCacheIncompleteDownload* xue_hua_cache_wire_cache_incomplete_download_new_from_list(FlValue* values) {
+  FlValue* value0 = fl_value_get_list_value(values, 0);
+  const gchar* key = fl_value_get_string(value0);
+  FlValue* value1 = fl_value_get_list_value(values, 1);
+  const gchar* url = fl_value_get_string(value1);
+  FlValue* value2 = fl_value_get_list_value(values, 2);
+  int64_t total_bytes = fl_value_get_int(value2);
+  FlValue* value3 = fl_value_get_list_value(values, 3);
+  int64_t downloaded_bytes = fl_value_get_int(value3);
+  FlValue* value4 = fl_value_get_list_value(values, 4);
+  int64_t total_chunks = fl_value_get_int(value4);
+  FlValue* value5 = fl_value_get_list_value(values, 5);
+  int64_t completed_chunks = fl_value_get_int(value5);
+  FlValue* value6 = fl_value_get_list_value(values, 6);
+  const gchar* e_tag = nullptr;
+  if (fl_value_get_type(value6) != FL_VALUE_TYPE_NULL) {
+    e_tag = fl_value_get_string(value6);
+  }
+  FlValue* value7 = fl_value_get_list_value(values, 7);
+  const gchar* last_modified = nullptr;
+  if (fl_value_get_type(value7) != FL_VALUE_TYPE_NULL) {
+    last_modified = fl_value_get_string(value7);
+  }
+  FlValue* value8 = fl_value_get_list_value(values, 8);
+  int64_t updated_at_ms = fl_value_get_int(value8);
+  FlValue* value9 = fl_value_get_list_value(values, 9);
+  int64_t expires_at_ms = fl_value_get_int(value9);
+  return xue_hua_cache_wire_cache_incomplete_download_new(key, url, total_bytes, downloaded_bytes, total_chunks, completed_chunks, e_tag, last_modified, updated_at_ms, expires_at_ms);
+}
+
+gboolean xue_hua_cache_wire_cache_incomplete_download_equals(XueHuaCacheWireCacheIncompleteDownload* a, XueHuaCacheWireCacheIncompleteDownload* b) {
+  if (a == b) {
+    return TRUE;
+  }
+  if (a == nullptr || b == nullptr) {
+    return FALSE;
+  }
+  if (g_strcmp0(a->key, b->key) != 0) {
+    return FALSE;
+  }
+  if (g_strcmp0(a->url, b->url) != 0) {
+    return FALSE;
+  }
+  if (a->total_bytes != b->total_bytes) {
+    return FALSE;
+  }
+  if (a->downloaded_bytes != b->downloaded_bytes) {
+    return FALSE;
+  }
+  if (a->total_chunks != b->total_chunks) {
+    return FALSE;
+  }
+  if (a->completed_chunks != b->completed_chunks) {
+    return FALSE;
+  }
+  if (g_strcmp0(a->e_tag, b->e_tag) != 0) {
+    return FALSE;
+  }
+  if (g_strcmp0(a->last_modified, b->last_modified) != 0) {
+    return FALSE;
+  }
+  if (a->updated_at_ms != b->updated_at_ms) {
+    return FALSE;
+  }
+  if (a->expires_at_ms != b->expires_at_ms) {
+    return FALSE;
+  }
+  return TRUE;
+}
+
+guint xue_hua_cache_wire_cache_incomplete_download_hash(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), 0);
+  guint result = 0;
+  result = result * 31 + (self->key != nullptr ? g_str_hash(self->key) : 0);
+  result = result * 31 + (self->url != nullptr ? g_str_hash(self->url) : 0);
+  result = result * 31 + static_cast<guint>(self->total_bytes);
+  result = result * 31 + static_cast<guint>(self->downloaded_bytes);
+  result = result * 31 + static_cast<guint>(self->total_chunks);
+  result = result * 31 + static_cast<guint>(self->completed_chunks);
+  result = result * 31 + (self->e_tag != nullptr ? g_str_hash(self->e_tag) : 0);
+  result = result * 31 + (self->last_modified != nullptr ? g_str_hash(self->last_modified) : 0);
+  result = result * 31 + static_cast<guint>(self->updated_at_ms);
+  result = result * 31 + static_cast<guint>(self->expires_at_ms);
+  return result;
+}
+
+gchar* xue_hua_cache_wire_cache_incomplete_download_to_string(XueHuaCacheWireCacheIncompleteDownload* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_INCOMPLETE_DOWNLOAD(self), NULL);
+  GString* str = g_string_new("WireCacheIncompleteDownload(");
+  g_string_append(str, "key: ");
+  if (self->key != nullptr) {
+    g_string_append_printf(str, "\"%s\"", self->key);
+  }
+  else {
+    g_string_append(str, "null");
+  }
+  g_string_append(str, ", url: ");
+  if (self->url != nullptr) {
+    g_string_append_printf(str, "\"%s\"", self->url);
+  }
+  else {
+    g_string_append(str, "null");
+  }
+  g_string_append(str, ", total_bytes: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->total_bytes);
+  g_string_append(str, ", downloaded_bytes: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->downloaded_bytes);
+  g_string_append(str, ", total_chunks: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->total_chunks);
+  g_string_append(str, ", completed_chunks: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->completed_chunks);
+  g_string_append(str, ", e_tag: ");
+  if (self->e_tag != nullptr) {
+    g_string_append_printf(str, "\"%s\"", self->e_tag);
+  }
+  else {
+    g_string_append(str, "null");
+  }
+  g_string_append(str, ", last_modified: ");
+  if (self->last_modified != nullptr) {
+    g_string_append_printf(str, "\"%s\"", self->last_modified);
+  }
+  else {
+    g_string_append(str, "null");
+  }
+  g_string_append(str, ", updated_at_ms: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->updated_at_ms);
+  g_string_append(str, ", expires_at_ms: ");
+  g_string_append_printf(str, "%" G_GINT64_FORMAT, self->expires_at_ms);
   g_string_append(str, ")");
   return g_string_free(str, FALSE);
 }
@@ -1842,6 +2546,8 @@ struct _XueHuaCacheWireCachePlatformCapabilities {
   gboolean supports_low_disk_space_notifications;
   gchar* storage_mechanism;
   gchar* default_cache_root_path;
+  gboolean supports_chunked_download;
+  gboolean supports_resumable_download;
 };
 
 G_DEFINE_TYPE(XueHuaCacheWireCachePlatformCapabilities, xue_hua_cache_wire_cache_platform_capabilities, G_TYPE_OBJECT)
@@ -1861,7 +2567,7 @@ static void xue_hua_cache_wire_cache_platform_capabilities_class_init(XueHuaCach
   G_OBJECT_CLASS(klass)->dispose = xue_hua_cache_wire_cache_platform_capabilities_dispose;
 }
 
-XueHuaCacheWireCachePlatformCapabilities* xue_hua_cache_wire_cache_platform_capabilities_new(const gchar* platform_name, gboolean supports_file_system_paths, gboolean supports_conditional_http_revalidation, gboolean supports_native_crypto_hash, gboolean supports_low_disk_space_notifications, const gchar* storage_mechanism, const gchar* default_cache_root_path) {
+XueHuaCacheWireCachePlatformCapabilities* xue_hua_cache_wire_cache_platform_capabilities_new(const gchar* platform_name, gboolean supports_file_system_paths, gboolean supports_conditional_http_revalidation, gboolean supports_native_crypto_hash, gboolean supports_low_disk_space_notifications, const gchar* storage_mechanism, const gchar* default_cache_root_path, gboolean supports_chunked_download, gboolean supports_resumable_download) {
   XueHuaCacheWireCachePlatformCapabilities* self = XUE_HUA_CACHE_WIRE_CACHE_PLATFORM_CAPABILITIES(g_object_new(xue_hua_cache_wire_cache_platform_capabilities_get_type(), nullptr));
   self->platform_name = g_strdup(platform_name);
   self->supports_file_system_paths = supports_file_system_paths;
@@ -1870,6 +2576,8 @@ XueHuaCacheWireCachePlatformCapabilities* xue_hua_cache_wire_cache_platform_capa
   self->supports_low_disk_space_notifications = supports_low_disk_space_notifications;
   self->storage_mechanism = g_strdup(storage_mechanism);
   self->default_cache_root_path = g_strdup(default_cache_root_path);
+  self->supports_chunked_download = supports_chunked_download;
+  self->supports_resumable_download = supports_resumable_download;
   return self;
 }
 
@@ -1908,6 +2616,16 @@ const gchar* xue_hua_cache_wire_cache_platform_capabilities_get_default_cache_ro
   return self->default_cache_root_path;
 }
 
+gboolean xue_hua_cache_wire_cache_platform_capabilities_get_supports_chunked_download(XueHuaCacheWireCachePlatformCapabilities* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_PLATFORM_CAPABILITIES(self), FALSE);
+  return self->supports_chunked_download;
+}
+
+gboolean xue_hua_cache_wire_cache_platform_capabilities_get_supports_resumable_download(XueHuaCacheWireCachePlatformCapabilities* self) {
+  g_return_val_if_fail(XUE_HUA_CACHE_IS_WIRE_CACHE_PLATFORM_CAPABILITIES(self), FALSE);
+  return self->supports_resumable_download;
+}
+
 static FlValue* xue_hua_cache_wire_cache_platform_capabilities_to_list(XueHuaCacheWireCachePlatformCapabilities* self) {
   FlValue* values = fl_value_new_list();
   fl_value_append_take(values, fl_value_new_string(self->platform_name));
@@ -1917,6 +2635,8 @@ static FlValue* xue_hua_cache_wire_cache_platform_capabilities_to_list(XueHuaCac
   fl_value_append_take(values, fl_value_new_bool(self->supports_low_disk_space_notifications));
   fl_value_append_take(values, fl_value_new_string(self->storage_mechanism));
   fl_value_append_take(values, fl_value_new_string(self->default_cache_root_path));
+  fl_value_append_take(values, fl_value_new_bool(self->supports_chunked_download));
+  fl_value_append_take(values, fl_value_new_bool(self->supports_resumable_download));
   return values;
 }
 
@@ -1935,7 +2655,11 @@ static XueHuaCacheWireCachePlatformCapabilities* xue_hua_cache_wire_cache_platfo
   const gchar* storage_mechanism = fl_value_get_string(value5);
   FlValue* value6 = fl_value_get_list_value(values, 6);
   const gchar* default_cache_root_path = fl_value_get_string(value6);
-  return xue_hua_cache_wire_cache_platform_capabilities_new(platform_name, supports_file_system_paths, supports_conditional_http_revalidation, supports_native_crypto_hash, supports_low_disk_space_notifications, storage_mechanism, default_cache_root_path);
+  FlValue* value7 = fl_value_get_list_value(values, 7);
+  gboolean supports_chunked_download = fl_value_get_bool(value7);
+  FlValue* value8 = fl_value_get_list_value(values, 8);
+  gboolean supports_resumable_download = fl_value_get_bool(value8);
+  return xue_hua_cache_wire_cache_platform_capabilities_new(platform_name, supports_file_system_paths, supports_conditional_http_revalidation, supports_native_crypto_hash, supports_low_disk_space_notifications, storage_mechanism, default_cache_root_path, supports_chunked_download, supports_resumable_download);
 }
 
 gboolean xue_hua_cache_wire_cache_platform_capabilities_equals(XueHuaCacheWireCachePlatformCapabilities* a, XueHuaCacheWireCachePlatformCapabilities* b) {
@@ -1966,6 +2690,12 @@ gboolean xue_hua_cache_wire_cache_platform_capabilities_equals(XueHuaCacheWireCa
   if (g_strcmp0(a->default_cache_root_path, b->default_cache_root_path) != 0) {
     return FALSE;
   }
+  if (a->supports_chunked_download != b->supports_chunked_download) {
+    return FALSE;
+  }
+  if (a->supports_resumable_download != b->supports_resumable_download) {
+    return FALSE;
+  }
   return TRUE;
 }
 
@@ -1979,6 +2709,8 @@ guint xue_hua_cache_wire_cache_platform_capabilities_hash(XueHuaCacheWireCachePl
   result = result * 31 + static_cast<guint>(self->supports_low_disk_space_notifications);
   result = result * 31 + (self->storage_mechanism != nullptr ? g_str_hash(self->storage_mechanism) : 0);
   result = result * 31 + (self->default_cache_root_path != nullptr ? g_str_hash(self->default_cache_root_path) : 0);
+  result = result * 31 + static_cast<guint>(self->supports_chunked_download);
+  result = result * 31 + static_cast<guint>(self->supports_resumable_download);
   return result;
 }
 
@@ -2014,6 +2746,10 @@ gchar* xue_hua_cache_wire_cache_platform_capabilities_to_string(XueHuaCacheWireC
   else {
     g_string_append(str, "null");
   }
+  g_string_append(str, ", supports_chunked_download: ");
+  g_string_append(str, self->supports_chunked_download ? "true" : "false");
+  g_string_append(str, ", supports_resumable_download: ");
+  g_string_append(str, self->supports_resumable_download ? "true" : "false");
   g_string_append(str, ")");
   return g_string_free(str, FALSE);
 }
@@ -2034,8 +2770,9 @@ const int xue_hua_cache_wire_cache_request_type_id = 134;
 const int xue_hua_cache_wire_cache_entry_type_id = 135;
 const int xue_hua_cache_wire_cache_fetch_result_type_id = 136;
 const int xue_hua_cache_wire_cache_progress_event_type_id = 137;
-const int xue_hua_cache_wire_cache_stats_type_id = 138;
-const int xue_hua_cache_wire_cache_platform_capabilities_type_id = 139;
+const int xue_hua_cache_wire_cache_incomplete_download_type_id = 138;
+const int xue_hua_cache_wire_cache_stats_type_id = 139;
+const int xue_hua_cache_wire_cache_platform_capabilities_type_id = 140;
 
 static gboolean xue_hua_cache_message_codec_write_xue_hua_cache_wire_cache_checksum_algorithm(FlStandardMessageCodec* codec, GByteArray* buffer, FlValue* value, GError** error) {
   uint8_t type = xue_hua_cache_wire_cache_checksum_algorithm_type_id;
@@ -2096,6 +2833,13 @@ static gboolean xue_hua_cache_message_codec_write_xue_hua_cache_wire_cache_progr
   return fl_standard_message_codec_write_value(codec, buffer, values, error);
 }
 
+static gboolean xue_hua_cache_message_codec_write_xue_hua_cache_wire_cache_incomplete_download(FlStandardMessageCodec* codec, GByteArray* buffer, XueHuaCacheWireCacheIncompleteDownload* value, GError** error) {
+  uint8_t type = xue_hua_cache_wire_cache_incomplete_download_type_id;
+  g_byte_array_append(buffer, &type, sizeof(uint8_t));
+  g_autoptr(FlValue) values = xue_hua_cache_wire_cache_incomplete_download_to_list(value);
+  return fl_standard_message_codec_write_value(codec, buffer, values, error);
+}
+
 static gboolean xue_hua_cache_message_codec_write_xue_hua_cache_wire_cache_stats(FlStandardMessageCodec* codec, GByteArray* buffer, XueHuaCacheWireCacheStats* value, GError** error) {
   uint8_t type = xue_hua_cache_wire_cache_stats_type_id;
   g_byte_array_append(buffer, &type, sizeof(uint8_t));
@@ -2131,6 +2875,8 @@ static gboolean xue_hua_cache_message_codec_write_value(FlStandardMessageCodec* 
         return xue_hua_cache_message_codec_write_xue_hua_cache_wire_cache_fetch_result(codec, buffer, XUE_HUA_CACHE_WIRE_CACHE_FETCH_RESULT(fl_value_get_custom_value_object(value)), error);
       case xue_hua_cache_wire_cache_progress_event_type_id:
         return xue_hua_cache_message_codec_write_xue_hua_cache_wire_cache_progress_event(codec, buffer, XUE_HUA_CACHE_WIRE_CACHE_PROGRESS_EVENT(fl_value_get_custom_value_object(value)), error);
+      case xue_hua_cache_wire_cache_incomplete_download_type_id:
+        return xue_hua_cache_message_codec_write_xue_hua_cache_wire_cache_incomplete_download(codec, buffer, XUE_HUA_CACHE_WIRE_CACHE_INCOMPLETE_DOWNLOAD(fl_value_get_custom_value_object(value)), error);
       case xue_hua_cache_wire_cache_stats_type_id:
         return xue_hua_cache_message_codec_write_xue_hua_cache_wire_cache_stats(codec, buffer, XUE_HUA_CACHE_WIRE_CACHE_STATS(fl_value_get_custom_value_object(value)), error);
       case xue_hua_cache_wire_cache_platform_capabilities_type_id:
@@ -2232,6 +2978,21 @@ static FlValue* xue_hua_cache_message_codec_read_xue_hua_cache_wire_cache_progre
   return fl_value_new_custom_object(xue_hua_cache_wire_cache_progress_event_type_id, G_OBJECT(value));
 }
 
+static FlValue* xue_hua_cache_message_codec_read_xue_hua_cache_wire_cache_incomplete_download(FlStandardMessageCodec* codec, GBytes* buffer, size_t* offset, GError** error) {
+  g_autoptr(FlValue) values = fl_standard_message_codec_read_value(codec, buffer, offset, error);
+  if (values == nullptr) {
+    return nullptr;
+  }
+
+  g_autoptr(XueHuaCacheWireCacheIncompleteDownload) value = xue_hua_cache_wire_cache_incomplete_download_new_from_list(values);
+  if (value == nullptr) {
+    g_set_error(error, FL_MESSAGE_CODEC_ERROR, FL_MESSAGE_CODEC_ERROR_FAILED, "Invalid data received for MessageData");
+    return nullptr;
+  }
+
+  return fl_value_new_custom_object(xue_hua_cache_wire_cache_incomplete_download_type_id, G_OBJECT(value));
+}
+
 static FlValue* xue_hua_cache_message_codec_read_xue_hua_cache_wire_cache_stats(FlStandardMessageCodec* codec, GBytes* buffer, size_t* offset, GError** error) {
   g_autoptr(FlValue) values = fl_standard_message_codec_read_value(codec, buffer, offset, error);
   if (values == nullptr) {
@@ -2282,6 +3043,8 @@ static FlValue* xue_hua_cache_message_codec_read_value_of_type(FlStandardMessage
       return xue_hua_cache_message_codec_read_xue_hua_cache_wire_cache_fetch_result(codec, buffer, offset, error);
     case xue_hua_cache_wire_cache_progress_event_type_id:
       return xue_hua_cache_message_codec_read_xue_hua_cache_wire_cache_progress_event(codec, buffer, offset, error);
+    case xue_hua_cache_wire_cache_incomplete_download_type_id:
+      return xue_hua_cache_message_codec_read_xue_hua_cache_wire_cache_incomplete_download(codec, buffer, offset, error);
     case xue_hua_cache_wire_cache_stats_type_id:
       return xue_hua_cache_message_codec_read_xue_hua_cache_wire_cache_stats(codec, buffer, offset, error);
     case xue_hua_cache_wire_cache_platform_capabilities_type_id:
@@ -2481,6 +3244,121 @@ XueHuaCacheCacheHostApiCancelDownloadResponse* xue_hua_cache_cache_host_api_canc
 
 XueHuaCacheCacheHostApiCancelDownloadResponse* xue_hua_cache_cache_host_api_cancel_download_response_new_error(const gchar* code, const gchar* message, FlValue* details) {
   XueHuaCacheCacheHostApiCancelDownloadResponse* self = XUE_HUA_CACHE_CACHE_HOST_API_CANCEL_DOWNLOAD_RESPONSE(g_object_new(xue_hua_cache_cache_host_api_cancel_download_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, fl_value_new_string(code));
+  fl_value_append_take(self->value, fl_value_new_string(message != nullptr ? message : ""));
+  fl_value_append_take(self->value, details != nullptr ? fl_value_ref(details) : fl_value_new_null());
+  return self;
+}
+
+struct _XueHuaCacheCacheHostApiPauseDownloadResponse {
+  GObject parent_instance;
+
+  FlValue* value;
+};
+
+G_DEFINE_TYPE(XueHuaCacheCacheHostApiPauseDownloadResponse, xue_hua_cache_cache_host_api_pause_download_response, G_TYPE_OBJECT)
+
+static void xue_hua_cache_cache_host_api_pause_download_response_dispose(GObject* object) {
+  XueHuaCacheCacheHostApiPauseDownloadResponse* self = XUE_HUA_CACHE_CACHE_HOST_API_PAUSE_DOWNLOAD_RESPONSE(object);
+  g_clear_pointer(&self->value, fl_value_unref);
+  G_OBJECT_CLASS(xue_hua_cache_cache_host_api_pause_download_response_parent_class)->dispose(object);
+}
+
+static void xue_hua_cache_cache_host_api_pause_download_response_init(XueHuaCacheCacheHostApiPauseDownloadResponse* self) {
+}
+
+static void xue_hua_cache_cache_host_api_pause_download_response_class_init(XueHuaCacheCacheHostApiPauseDownloadResponseClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = xue_hua_cache_cache_host_api_pause_download_response_dispose;
+}
+
+XueHuaCacheCacheHostApiPauseDownloadResponse* xue_hua_cache_cache_host_api_pause_download_response_new(gboolean return_value) {
+  XueHuaCacheCacheHostApiPauseDownloadResponse* self = XUE_HUA_CACHE_CACHE_HOST_API_PAUSE_DOWNLOAD_RESPONSE(g_object_new(xue_hua_cache_cache_host_api_pause_download_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, fl_value_new_bool(return_value));
+  return self;
+}
+
+XueHuaCacheCacheHostApiPauseDownloadResponse* xue_hua_cache_cache_host_api_pause_download_response_new_error(const gchar* code, const gchar* message, FlValue* details) {
+  XueHuaCacheCacheHostApiPauseDownloadResponse* self = XUE_HUA_CACHE_CACHE_HOST_API_PAUSE_DOWNLOAD_RESPONSE(g_object_new(xue_hua_cache_cache_host_api_pause_download_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, fl_value_new_string(code));
+  fl_value_append_take(self->value, fl_value_new_string(message != nullptr ? message : ""));
+  fl_value_append_take(self->value, details != nullptr ? fl_value_ref(details) : fl_value_new_null());
+  return self;
+}
+
+G_DECLARE_FINAL_TYPE(XueHuaCacheCacheHostApiListIncompleteDownloadsResponse, xue_hua_cache_cache_host_api_list_incomplete_downloads_response, XUE_HUA_CACHE, CACHE_HOST_API_LIST_INCOMPLETE_DOWNLOADS_RESPONSE, GObject)
+
+struct _XueHuaCacheCacheHostApiListIncompleteDownloadsResponse {
+  GObject parent_instance;
+
+  FlValue* value;
+};
+
+G_DEFINE_TYPE(XueHuaCacheCacheHostApiListIncompleteDownloadsResponse, xue_hua_cache_cache_host_api_list_incomplete_downloads_response, G_TYPE_OBJECT)
+
+static void xue_hua_cache_cache_host_api_list_incomplete_downloads_response_dispose(GObject* object) {
+  XueHuaCacheCacheHostApiListIncompleteDownloadsResponse* self = XUE_HUA_CACHE_CACHE_HOST_API_LIST_INCOMPLETE_DOWNLOADS_RESPONSE(object);
+  g_clear_pointer(&self->value, fl_value_unref);
+  G_OBJECT_CLASS(xue_hua_cache_cache_host_api_list_incomplete_downloads_response_parent_class)->dispose(object);
+}
+
+static void xue_hua_cache_cache_host_api_list_incomplete_downloads_response_init(XueHuaCacheCacheHostApiListIncompleteDownloadsResponse* self) {
+}
+
+static void xue_hua_cache_cache_host_api_list_incomplete_downloads_response_class_init(XueHuaCacheCacheHostApiListIncompleteDownloadsResponseClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = xue_hua_cache_cache_host_api_list_incomplete_downloads_response_dispose;
+}
+
+static XueHuaCacheCacheHostApiListIncompleteDownloadsResponse* xue_hua_cache_cache_host_api_list_incomplete_downloads_response_new(FlValue* return_value) {
+  XueHuaCacheCacheHostApiListIncompleteDownloadsResponse* self = XUE_HUA_CACHE_CACHE_HOST_API_LIST_INCOMPLETE_DOWNLOADS_RESPONSE(g_object_new(xue_hua_cache_cache_host_api_list_incomplete_downloads_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, fl_value_ref(return_value));
+  return self;
+}
+
+static XueHuaCacheCacheHostApiListIncompleteDownloadsResponse* xue_hua_cache_cache_host_api_list_incomplete_downloads_response_new_error(const gchar* code, const gchar* message, FlValue* details) {
+  XueHuaCacheCacheHostApiListIncompleteDownloadsResponse* self = XUE_HUA_CACHE_CACHE_HOST_API_LIST_INCOMPLETE_DOWNLOADS_RESPONSE(g_object_new(xue_hua_cache_cache_host_api_list_incomplete_downloads_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, fl_value_new_string(code));
+  fl_value_append_take(self->value, fl_value_new_string(message != nullptr ? message : ""));
+  fl_value_append_take(self->value, details != nullptr ? fl_value_ref(details) : fl_value_new_null());
+  return self;
+}
+
+G_DECLARE_FINAL_TYPE(XueHuaCacheCacheHostApiClearIncompleteDownloadsResponse, xue_hua_cache_cache_host_api_clear_incomplete_downloads_response, XUE_HUA_CACHE, CACHE_HOST_API_CLEAR_INCOMPLETE_DOWNLOADS_RESPONSE, GObject)
+
+struct _XueHuaCacheCacheHostApiClearIncompleteDownloadsResponse {
+  GObject parent_instance;
+
+  FlValue* value;
+};
+
+G_DEFINE_TYPE(XueHuaCacheCacheHostApiClearIncompleteDownloadsResponse, xue_hua_cache_cache_host_api_clear_incomplete_downloads_response, G_TYPE_OBJECT)
+
+static void xue_hua_cache_cache_host_api_clear_incomplete_downloads_response_dispose(GObject* object) {
+  XueHuaCacheCacheHostApiClearIncompleteDownloadsResponse* self = XUE_HUA_CACHE_CACHE_HOST_API_CLEAR_INCOMPLETE_DOWNLOADS_RESPONSE(object);
+  g_clear_pointer(&self->value, fl_value_unref);
+  G_OBJECT_CLASS(xue_hua_cache_cache_host_api_clear_incomplete_downloads_response_parent_class)->dispose(object);
+}
+
+static void xue_hua_cache_cache_host_api_clear_incomplete_downloads_response_init(XueHuaCacheCacheHostApiClearIncompleteDownloadsResponse* self) {
+}
+
+static void xue_hua_cache_cache_host_api_clear_incomplete_downloads_response_class_init(XueHuaCacheCacheHostApiClearIncompleteDownloadsResponseClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = xue_hua_cache_cache_host_api_clear_incomplete_downloads_response_dispose;
+}
+
+static XueHuaCacheCacheHostApiClearIncompleteDownloadsResponse* xue_hua_cache_cache_host_api_clear_incomplete_downloads_response_new(int64_t return_value) {
+  XueHuaCacheCacheHostApiClearIncompleteDownloadsResponse* self = XUE_HUA_CACHE_CACHE_HOST_API_CLEAR_INCOMPLETE_DOWNLOADS_RESPONSE(g_object_new(xue_hua_cache_cache_host_api_clear_incomplete_downloads_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, fl_value_new_int(return_value));
+  return self;
+}
+
+static XueHuaCacheCacheHostApiClearIncompleteDownloadsResponse* xue_hua_cache_cache_host_api_clear_incomplete_downloads_response_new_error(const gchar* code, const gchar* message, FlValue* details) {
+  XueHuaCacheCacheHostApiClearIncompleteDownloadsResponse* self = XUE_HUA_CACHE_CACHE_HOST_API_CLEAR_INCOMPLETE_DOWNLOADS_RESPONSE(g_object_new(xue_hua_cache_cache_host_api_clear_incomplete_downloads_response_get_type(), nullptr));
   self->value = fl_value_new_list();
   fl_value_append_take(self->value, fl_value_new_string(code));
   fl_value_append_take(self->value, fl_value_new_string(message != nullptr ? message : ""));
@@ -3114,7 +3992,9 @@ static void xue_hua_cache_cache_host_api_cancel_download_cb(FlBasicMessageChanne
 
   FlValue* value0 = fl_value_get_list_value(message_, 0);
   const gchar* key_or_url = fl_value_get_string(value0);
-  g_autoptr(XueHuaCacheCacheHostApiCancelDownloadResponse) response = self->vtable->cancel_download(key_or_url, self->user_data);
+  FlValue* value1 = fl_value_get_list_value(message_, 1);
+  gboolean delete_partial = fl_value_get_bool(value1);
+  g_autoptr(XueHuaCacheCacheHostApiCancelDownloadResponse) response = self->vtable->cancel_download(key_or_url, delete_partial, self->user_data);
   if (response == nullptr) {
     g_warning("No response returned to %s.%s", "CacheHostApi", "cancelDownload");
     return;
@@ -3124,6 +4004,49 @@ static void xue_hua_cache_cache_host_api_cancel_download_cb(FlBasicMessageChanne
   if (!fl_basic_message_channel_respond(channel, response_handle, response->value, &error)) {
     g_warning("Failed to send response to %s.%s: %s", "CacheHostApi", "cancelDownload", error->message);
   }
+}
+
+static void xue_hua_cache_cache_host_api_pause_download_cb(FlBasicMessageChannel* channel, FlValue* message_, FlBasicMessageChannelResponseHandle* response_handle, gpointer user_data) {
+  XueHuaCacheCacheHostApi* self = XUE_HUA_CACHE_CACHE_HOST_API(user_data);
+
+  if (self->vtable == nullptr || self->vtable->pause_download == nullptr) {
+    return;
+  }
+
+  FlValue* value0 = fl_value_get_list_value(message_, 0);
+  const gchar* key_or_url = fl_value_get_string(value0);
+  g_autoptr(XueHuaCacheCacheHostApiPauseDownloadResponse) response = self->vtable->pause_download(key_or_url, self->user_data);
+  if (response == nullptr) {
+    g_warning("No response returned to %s.%s", "CacheHostApi", "pauseDownload");
+    return;
+  }
+
+  g_autoptr(GError) error = NULL;
+  if (!fl_basic_message_channel_respond(channel, response_handle, response->value, &error)) {
+    g_warning("Failed to send response to %s.%s: %s", "CacheHostApi", "pauseDownload", error->message);
+  }
+}
+
+static void xue_hua_cache_cache_host_api_list_incomplete_downloads_cb(FlBasicMessageChannel* channel, FlValue* message_, FlBasicMessageChannelResponseHandle* response_handle, gpointer user_data) {
+  XueHuaCacheCacheHostApi* self = XUE_HUA_CACHE_CACHE_HOST_API(user_data);
+
+  if (self->vtable == nullptr || self->vtable->list_incomplete_downloads == nullptr) {
+    return;
+  }
+
+  g_autoptr(XueHuaCacheCacheHostApiResponseHandle) handle = xue_hua_cache_cache_host_api_response_handle_new(channel, response_handle);
+  self->vtable->list_incomplete_downloads(handle, self->user_data);
+}
+
+static void xue_hua_cache_cache_host_api_clear_incomplete_downloads_cb(FlBasicMessageChannel* channel, FlValue* message_, FlBasicMessageChannelResponseHandle* response_handle, gpointer user_data) {
+  XueHuaCacheCacheHostApi* self = XUE_HUA_CACHE_CACHE_HOST_API(user_data);
+
+  if (self->vtable == nullptr || self->vtable->clear_incomplete_downloads == nullptr) {
+    return;
+  }
+
+  g_autoptr(XueHuaCacheCacheHostApiResponseHandle) handle = xue_hua_cache_cache_host_api_response_handle_new(channel, response_handle);
+  self->vtable->clear_incomplete_downloads(handle, self->user_data);
 }
 
 static void xue_hua_cache_cache_host_api_get_file_from_cache_cb(FlBasicMessageChannel* channel, FlValue* message_, FlBasicMessageChannelResponseHandle* response_handle, gpointer user_data) {
@@ -3376,6 +4299,15 @@ void xue_hua_cache_cache_host_api_set_method_handlers(FlBinaryMessenger* messeng
   g_autofree gchar* cancel_download_channel_name = g_strdup_printf("dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.cancelDownload%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) cancel_download_channel = fl_basic_message_channel_new(messenger, cancel_download_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(cancel_download_channel, xue_hua_cache_cache_host_api_cancel_download_cb, g_object_ref(api_data), g_object_unref);
+  g_autofree gchar* pause_download_channel_name = g_strdup_printf("dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.pauseDownload%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) pause_download_channel = fl_basic_message_channel_new(messenger, pause_download_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(pause_download_channel, xue_hua_cache_cache_host_api_pause_download_cb, g_object_ref(api_data), g_object_unref);
+  g_autofree gchar* list_incomplete_downloads_channel_name = g_strdup_printf("dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.listIncompleteDownloads%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) list_incomplete_downloads_channel = fl_basic_message_channel_new(messenger, list_incomplete_downloads_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(list_incomplete_downloads_channel, xue_hua_cache_cache_host_api_list_incomplete_downloads_cb, g_object_ref(api_data), g_object_unref);
+  g_autofree gchar* clear_incomplete_downloads_channel_name = g_strdup_printf("dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.clearIncompleteDownloads%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) clear_incomplete_downloads_channel = fl_basic_message_channel_new(messenger, clear_incomplete_downloads_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(clear_incomplete_downloads_channel, xue_hua_cache_cache_host_api_clear_incomplete_downloads_cb, g_object_ref(api_data), g_object_unref);
   g_autofree gchar* get_file_from_cache_channel_name = g_strdup_printf("dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.getFileFromCache%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) get_file_from_cache_channel = fl_basic_message_channel_new(messenger, get_file_from_cache_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(get_file_from_cache_channel, xue_hua_cache_cache_host_api_get_file_from_cache_cb, g_object_ref(api_data), g_object_unref);
@@ -3436,6 +4368,15 @@ void xue_hua_cache_cache_host_api_clear_method_handlers(FlBinaryMessenger* messe
   g_autofree gchar* cancel_download_channel_name = g_strdup_printf("dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.cancelDownload%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) cancel_download_channel = fl_basic_message_channel_new(messenger, cancel_download_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(cancel_download_channel, nullptr, nullptr, nullptr);
+  g_autofree gchar* pause_download_channel_name = g_strdup_printf("dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.pauseDownload%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) pause_download_channel = fl_basic_message_channel_new(messenger, pause_download_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(pause_download_channel, nullptr, nullptr, nullptr);
+  g_autofree gchar* list_incomplete_downloads_channel_name = g_strdup_printf("dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.listIncompleteDownloads%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) list_incomplete_downloads_channel = fl_basic_message_channel_new(messenger, list_incomplete_downloads_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(list_incomplete_downloads_channel, nullptr, nullptr, nullptr);
+  g_autofree gchar* clear_incomplete_downloads_channel_name = g_strdup_printf("dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.clearIncompleteDownloads%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) clear_incomplete_downloads_channel = fl_basic_message_channel_new(messenger, clear_incomplete_downloads_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(clear_incomplete_downloads_channel, nullptr, nullptr, nullptr);
   g_autofree gchar* get_file_from_cache_channel_name = g_strdup_printf("dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.getFileFromCache%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) get_file_from_cache_channel = fl_basic_message_channel_new(messenger, get_file_from_cache_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(get_file_from_cache_channel, nullptr, nullptr, nullptr);
@@ -3525,6 +4466,38 @@ void xue_hua_cache_cache_host_api_respond_error_prefetch_all(XueHuaCacheCacheHos
   g_autoptr(GError) error = nullptr;
   if (!fl_basic_message_channel_respond(response_handle->channel, response_handle->response_handle, response->value, &error)) {
     g_warning("Failed to send response to %s.%s: %s", "CacheHostApi", "prefetchAll", error->message);
+  }
+}
+
+void xue_hua_cache_cache_host_api_respond_list_incomplete_downloads(XueHuaCacheCacheHostApiResponseHandle* response_handle, FlValue* return_value) {
+  g_autoptr(XueHuaCacheCacheHostApiListIncompleteDownloadsResponse) response = xue_hua_cache_cache_host_api_list_incomplete_downloads_response_new(return_value);
+  g_autoptr(GError) error = nullptr;
+  if (!fl_basic_message_channel_respond(response_handle->channel, response_handle->response_handle, response->value, &error)) {
+    g_warning("Failed to send response to %s.%s: %s", "CacheHostApi", "listIncompleteDownloads", error->message);
+  }
+}
+
+void xue_hua_cache_cache_host_api_respond_error_list_incomplete_downloads(XueHuaCacheCacheHostApiResponseHandle* response_handle, const gchar* code, const gchar* message, FlValue* details) {
+  g_autoptr(XueHuaCacheCacheHostApiListIncompleteDownloadsResponse) response = xue_hua_cache_cache_host_api_list_incomplete_downloads_response_new_error(code, message, details);
+  g_autoptr(GError) error = nullptr;
+  if (!fl_basic_message_channel_respond(response_handle->channel, response_handle->response_handle, response->value, &error)) {
+    g_warning("Failed to send response to %s.%s: %s", "CacheHostApi", "listIncompleteDownloads", error->message);
+  }
+}
+
+void xue_hua_cache_cache_host_api_respond_clear_incomplete_downloads(XueHuaCacheCacheHostApiResponseHandle* response_handle, int64_t return_value) {
+  g_autoptr(XueHuaCacheCacheHostApiClearIncompleteDownloadsResponse) response = xue_hua_cache_cache_host_api_clear_incomplete_downloads_response_new(return_value);
+  g_autoptr(GError) error = nullptr;
+  if (!fl_basic_message_channel_respond(response_handle->channel, response_handle->response_handle, response->value, &error)) {
+    g_warning("Failed to send response to %s.%s: %s", "CacheHostApi", "clearIncompleteDownloads", error->message);
+  }
+}
+
+void xue_hua_cache_cache_host_api_respond_error_clear_incomplete_downloads(XueHuaCacheCacheHostApiResponseHandle* response_handle, const gchar* code, const gchar* message, FlValue* details) {
+  g_autoptr(XueHuaCacheCacheHostApiClearIncompleteDownloadsResponse) response = xue_hua_cache_cache_host_api_clear_incomplete_downloads_response_new_error(code, message, details);
+  g_autoptr(GError) error = nullptr;
+  if (!fl_basic_message_channel_respond(response_handle->channel, response_handle->response_handle, response->value, &error)) {
+    g_warning("Failed to send response to %s.%s: %s", "CacheHostApi", "clearIncompleteDownloads", error->message);
   }
 }
 

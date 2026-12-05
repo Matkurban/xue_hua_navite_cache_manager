@@ -3,7 +3,6 @@
 // ignore_for_file: depend_on_referenced_packages
 
 import 'dart:io';
-
 import 'package:jnigen/jnigen.dart';
 
 void main() async {
@@ -20,6 +19,7 @@ void main() async {
         'com.kurban.xue_hua_navite_cache_manager.WireCacheEntry',
         'com.kurban.xue_hua_navite_cache_manager.WireCacheFetchResult',
         'com.kurban.xue_hua_navite_cache_manager.WireCacheProgressEvent',
+        'com.kurban.xue_hua_navite_cache_manager.WireCacheIncompleteDownload',
         'com.kurban.xue_hua_navite_cache_manager.WireCacheStats',
         'com.kurban.xue_hua_navite_cache_manager.WireCachePlatformCapabilities',
         'com.kurban.xue_hua_navite_cache_manager.WireCacheChecksumAlgorithm',
@@ -33,12 +33,14 @@ void main() async {
       ),
       backend: SummarizerBackend.asm,
       classPath: [Uri.directory('build/app/tmp/kotlin-classes/release')],
+
     ),
     output: Output(
       dart: DartOutput(
         path: Uri.file('lib/src/pigeon/cache_messages.g.jni.dart'),
         structure: OutputStructure.singleFile,
       ),
+
     ),
   );
   await generator.generate();

@@ -3,7 +3,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
 
-/// Platform-incompatible stub for loading image bytes from a local filesystem path.
+/// Web 平台不支持从本地文件系统路径直接加载图像时的占位桩函数。
+///
+/// Platform-incompatible stub for loading image bytes from a local filesystem path on Web.
 Future<ui.Codec> loadFileImageCodec(
   String filePath,
   ImageDecoderCallback decode, {
@@ -15,7 +17,18 @@ Future<ui.Codec> loadFileImageCodec(
   );
 }
 
+/// 将原始字节数组 [bytes] 解码为 [ui.Codec]，并支持可选目标缩放尺寸。
+///
 /// Decodes raw [bytes] into a [ui.Codec] with optional target dimensions.
+///
+/// 参数 / Parameters:
+/// - [bytes]: 图像原始字节数据 / Raw encoded image bytes.
+/// - [decode]: Flutter 图像解码回调 / Flutter image decoder callback.
+/// - [maxWidth]: 可选目标最大宽度（像素）/ Optional target maximum width in pixels.
+/// - [maxHeight]: 可选目标最大高度（像素）/ Optional target maximum height in pixels.
+///
+/// 返回 / Returns:
+/// 解码后的 [ui.Codec] 句柄 / Decoded [ui.Codec] handle.
 Future<ui.Codec> decodeImageBytes(
   Uint8List bytes,
   ImageDecoderCallback decode, {

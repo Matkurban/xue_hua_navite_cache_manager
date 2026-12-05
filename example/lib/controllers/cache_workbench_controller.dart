@@ -8,6 +8,8 @@ import 'package:xue_hua_navite_cache_manager/xue_hua_navite_cache_manager.dart';
 
 import '../constants/workbench_presets.dart';
 
+/// 缓存管理工作台的响应式状态与业务控制器，基于 `signals_flutter` 实现细粒度局部刷新。
+///
 /// Reactive state and business logic controller for the Cache Manager Workbench,
 /// powered by `signals_flutter` for fine-grained surgical UI updates without `setState`.
 class CacheWorkbenchController {
@@ -31,7 +33,7 @@ class CacheWorkbenchController {
     text: 'app_offline_manifest',
   );
   final TextEditingController manualPayloadController = TextEditingController(
-    text: '{"version":"1.2.0","environment":"production","offlineReady":true}',
+    text: '{"version":"1.4.0","environment":"production","offlineReady":true}',
   );
 
   // Fine-grained reactive signals
@@ -44,6 +46,15 @@ class CacheWorkbenchController {
       signal<CacheChecksumAlgorithm>(CacheChecksumAlgorithm.sha256);
   final Signal<int> maxQuotaMb = signal<int>(250);
 
+  // v1.4.0 chunked & resumable download configuration signals
+  final Signal<bool> enableChunkedDownload = signal<bool>(true);
+  final Signal<int> chunkDownloadThreads = signal<int>(3);
+  final Signal<int> minChunkedDownloadKb = signal<int>(1024);
+  final Signal<int> chunkSizeKb = signal<int>(2048);
+  final Signal<int> maxChunkRetries = signal<int>(3);
+  final Signal<int> maxTotalDownloadConnections = signal<int>(12);
+  final Signal<bool> enableResumableDownload = signal<bool>(true);
+
   final Signal<bool> forceRefresh = signal<bool>(false);
   final Signal<bool> fallbackOnError = signal<bool>(true);
   final Signal<bool> pinNewEntry = signal<bool>(false);
@@ -55,6 +66,10 @@ class CacheWorkbenchController {
   final Signal<List<CacheEntry>> entries = signal<List<CacheEntry>>(
     const <CacheEntry>[],
   );
+  final Signal<List<CacheIncompleteDownload>> incompleteDownloads =
+      signal<List<CacheIncompleteDownload>>(
+        const <CacheIncompleteDownload>[],
+      );
   final Signal<String?> selectedTagFilter = signal<String?>(null);
   final Signal<CacheProgressEvent?> latestProgress =
       signal<CacheProgressEvent?>(null);
@@ -64,7 +79,7 @@ class CacheWorkbenchController {
   final Signal<Uint8List?> previewBytes = signal<Uint8List?>(null);
 
   final Signal<String> statusLog = signal<String>(
-    'Ready. Configure, download network files, or test CachedNetworkImage (104 public images).',
+    'Ready. Configure, download with multi-threaded chunking/resume, or test CachedNetworkImage.',
   );
   final Signal<String> benchmarkReport = signal<String>(
     'Click "Run 10,000+ Entries Stress Benchmark" to test high-volume index throughput.',
@@ -98,6 +113,7 @@ class CacheWorkbenchController {
           event.state == CacheTransferState.completed ||
           event.state == CacheTransferState.failed ||
           event.state == CacheTransferState.canceled ||
+          event.state == CacheTransferState.paused ||
           event.state == CacheTransferState.cacheHit;
       final DateTime now = DateTime.now();
       if (!terminal &&
@@ -157,6 +173,13 @@ class CacheWorkbenchController {
   Future<void> applyConfiguration({bool silent = false}) async {
     final int quotaMb = maxQuotaMb.value;
     final CacheEvictionPolicy policy = evictionPolicy.value;
+    final bool chunked = enableChunkedDownload.value;
+    final int threads = chunkDownloadThreads.value;
+    final int minChunkedBytes = minChunkedDownloadKb.value * 1024;
+    final int chunkBytes = chunkSizeKb.value * 1024;
+    final int retries = maxChunkRetries.value;
+    final int maxTotalConns = maxTotalDownloadConnections.value;
+    final bool resumable = enableResumableDownload.value;
     final CacheManagerConfig config = CacheManagerConfig(
       maxDiskCacheBytes: quotaMb * 1024 * 1024,
       maxEntries: 20000,
@@ -167,15 +190,25 @@ class CacheWorkbenchController {
       connectTimeoutMs: 15000,
       readTimeoutMs: 30000,
       defaultHeaders: const <String, String>{
-        'X-Client-Plugin': 'xue_hua_navite_cache_manager/1.3.0',
+        'X-Client-Plugin': 'xue_hua_navite_cache_manager/1.4.0',
       },
       respectHttpCacheHeaders: true,
       autoTrimOnWrite: true,
+      enableChunkedDownload: chunked,
+      chunkDownloadThreads: threads,
+      minChunkedDownloadBytes: minChunkedBytes,
+      chunkSizeBytes: chunkBytes,
+      enableResumableDownload: resumable,
+      maxChunkRetries: retries,
+      maxTotalDownloadConnections: maxTotalConns,
     );
     await _cache.configure(config);
     if (!silent) {
       setLog(
-        'Applied config: quota=${quotaMb}MB, maxEntries=20000, policy=${policy.wireValue}',
+        'Applied config: quota=${quotaMb}MB, policy=${policy.wireValue}, '
+        'chunked=$chunked ($threads threads, min=${formatByteSize(minChunkedBytes)}, '
+        'chunk=${formatByteSize(chunkBytes)}, retries=$retries, maxConns=$maxTotalConns), '
+        'resumable=$resumable',
       );
       await refreshDashboard();
     }
@@ -189,15 +222,39 @@ class CacheWorkbenchController {
         tag: selectedTagFilter.value,
         includeExpired: true,
       );
+      final List<CacheIncompleteDownload> latestIncomplete =
+          await _cache.listIncompleteDownloads();
       if (_isDisposed) return;
       batch(() {
         capabilities.value = caps;
         stats.value = latestStats;
         entries.value = latestEntries;
+        incompleteDownloads.value = latestIncomplete;
       });
     } catch (e) {
       setLog('Failed to refresh dashboard: $e');
     }
+  }
+
+  CacheRequest _buildCurrentRequest({String? overrideUrl, String? overrideKey}) {
+    final String url = (overrideUrl ?? urlController.text).trim();
+    final String customKey = (overrideKey ?? customKeyController.text).trim();
+    return CacheRequest(
+      url: url,
+      customKey: customKey.isEmpty ? null : customKey,
+      tag: tagController.text.trim().isEmpty ? null : tagController.text.trim(),
+      forceRefresh: forceRefresh.value,
+      fallbackToCacheOnError: fallbackOnError.value,
+      pinned: pinNewEntry.value,
+      checksumAlgorithm: checksumAlgorithm.value,
+      expectedChecksum: expectedHashController.text.trim().isEmpty
+          ? null
+          : expectedHashController.text.trim(),
+      enableChunkedDownload: enableChunkedDownload.value,
+      chunkDownloadThreads: chunkDownloadThreads.value,
+      chunkSizeBytes: chunkSizeKb.value * 1024,
+      enableResumableDownload: enableResumableDownload.value,
+    );
   }
 
   Future<void> handleDownload() async {
@@ -206,23 +263,9 @@ class CacheWorkbenchController {
 
     isBusy.value = true;
     try {
-      final CacheRequest request = CacheRequest(
-        url: url,
-        customKey: customKeyController.text.trim().isEmpty
-            ? null
-            : customKeyController.text.trim(),
-        tag: tagController.text.trim().isEmpty
-            ? null
-            : tagController.text.trim(),
-        forceRefresh: forceRefresh.value,
-        fallbackToCacheOnError: fallbackOnError.value,
-        pinned: pinNewEntry.value,
-        checksumAlgorithm: checksumAlgorithm.value,
-        expectedChecksum: expectedHashController.text.trim().isEmpty
-            ? null
-            : expectedHashController.text.trim(),
+      final CacheFetchResult result = await _cache.downloadFile(
+        _buildCurrentRequest(),
       );
-      final CacheFetchResult result = await _cache.downloadFile(request);
       final Uint8List? bytes = await _cache.readCacheBytes(result.entry.key);
       if (_isDisposed) return;
       batch(() {
@@ -231,16 +274,65 @@ class CacheWorkbenchController {
       });
       setLog(
         'Resolved [${result.source.wireValue}] in ${result.elapsedMs}ms '
-        '(${formatByteSize(result.entry.sizeBytes)}) -> ${result.entry.filePath}',
+        '(${formatByteSize(result.entry.sizeBytes)}, chunked=${result.usedChunkedDownload}, '
+        'resumed=${result.resumedFromPartial}, chunks=${result.chunkCount}) -> ${result.entry.filePath}',
       );
       await refreshDashboard();
     } catch (e) {
       setLog('Download error: $e');
+      await refreshDashboard();
     } finally {
       if (!_isDisposed) {
         isBusy.value = false;
       }
     }
+  }
+
+  Future<void> handlePauseInFlight() async {
+    final String keyOrUrl = customKeyController.text.trim().isNotEmpty
+        ? customKeyController.text.trim()
+        : urlController.text.trim();
+    if (keyOrUrl.isEmpty) return;
+    final bool paused = await _cache.pauseDownload(keyOrUrl);
+    setLog('Pause download result: $paused');
+    await refreshDashboard();
+  }
+
+  Future<void> handleResumeDownload([CacheIncompleteDownload? item]) async {
+    final String targetUrl = item?.url ?? urlController.text.trim();
+    if (targetUrl.isEmpty) return;
+    isBusy.value = true;
+    try {
+      final CacheRequest request = _buildCurrentRequest(
+        overrideUrl: targetUrl,
+        overrideKey: item?.key,
+      );
+      final CacheFetchResult result = await _cache.resumeDownload(request);
+      final Uint8List? bytes = await _cache.readCacheBytes(result.entry.key);
+      if (_isDisposed) return;
+      batch(() {
+        lastFetchResult.value = result;
+        previewBytes.value = bytes;
+      });
+      setLog(
+        'Resumed [${result.source.wireValue}] in ${result.elapsedMs}ms '
+        '(resumedFromPartial=${result.resumedFromPartial}, chunks=${result.chunkCount})',
+      );
+      await refreshDashboard();
+    } catch (e) {
+      setLog('Resume error: $e');
+      await refreshDashboard();
+    } finally {
+      if (!_isDisposed) {
+        isBusy.value = false;
+      }
+    }
+  }
+
+  Future<void> handleClearIncompleteDownloads() async {
+    final int cleared = await _cache.clearIncompleteDownloads();
+    setLog('Cleared $cleared incomplete download checkpoints.');
+    await refreshDashboard();
   }
 
   Future<void> handlePrefetchBatch() async {
@@ -268,10 +360,15 @@ class CacheWorkbenchController {
   }
 
   Future<void> handleCancelInFlight() async {
+    final String keyOrUrl = customKeyController.text.trim().isNotEmpty
+        ? customKeyController.text.trim()
+        : urlController.text.trim();
     final bool canceled = await _cache.cancelDownload(
-      urlController.text.trim(),
+      keyOrUrl,
+      deletePartial: true,
     );
     setLog('Cancel download result: $canceled');
+    await refreshDashboard();
   }
 
   Future<void> handlePrefetchGalleryImages(int count) async {

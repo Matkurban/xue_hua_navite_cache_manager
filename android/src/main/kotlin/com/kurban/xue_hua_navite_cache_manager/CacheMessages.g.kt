@@ -271,10 +271,18 @@ private object CacheMessagesPigeonEngineKeys {
   }
 }
 
+/**
+ * 传输层校验和算法枚举。
+ *
+ * Wire enum for file integrity checksum algorithms.
+ */
 @Keep
 enum class WireCacheChecksumAlgorithm(val raw: Int) {
+  /** 不执行校验和验证 / No checksum verification. */
   NONE(0),
+  /** MD5 摘要校验 / 128-bit MD5 digest verification. */
   MD5(1),
+  /** SHA-256 摘要校验 / 256-bit SHA-256 digest verification. */
   SHA256(2);
 
   @Keep
@@ -287,11 +295,20 @@ enum class WireCacheChecksumAlgorithm(val raw: Int) {
   }
 }
 
+/**
+ * 传输层缓存淘汰策略枚举。
+ *
+ * Wire enum for disk cache eviction policies.
+ */
 @Keep
 enum class WireCacheEvictionPolicy(val raw: Int) {
+  /** 最近最少使用 / Least Recently Used. */
   LRU(0),
+  /** 最少使用频率 / Least Frequently Used. */
   LFU(1),
+  /** 先进先出 / First In, First Out. */
   FIFO(2),
+  /** 仅清理过期条目 / Evict expired entries only. */
   TTL_ONLY(3);
 
   @Keep
@@ -304,11 +321,20 @@ enum class WireCacheEvictionPolicy(val raw: Int) {
   }
 }
 
+/**
+ * 传输层缓存拉取结果来源枚举。
+ *
+ * Wire enum describing the origin of a resolved cache fetch result.
+ */
 @Keep
 enum class WireCacheResultSource(val raw: Int) {
+  /** 本地缓存直接命中 / Direct local cache hit. */
   CACHE_HIT(0),
+  /** HTTP 304 条件重校验命中 / Revalidated via HTTP 304 Not Modified. */
   REVALIDATED(1),
+  /** 全新网络下载 / Fresh network download. */
   NETWORK_DOWNLOAD(2),
+  /** 网络失败后回退过期缓存 / Fallback to stale cache after network error. */
   STALE_CACHE_FALLBACK(3);
 
   @Keep
@@ -321,14 +347,27 @@ enum class WireCacheResultSource(val raw: Int) {
   }
 }
 
+/**
+ * 传输层下载进度事件状态枚举。
+ *
+ * Wire enum describing the lifecycle state of a download progress event.
+ */
 @Keep
 enum class WireCacheTransferState(val raw: Int) {
+  /** 已启动 / Download started. */
   STARTED(0),
+  /** 传输进行中 / Download in progress. */
   IN_PROGRESS(1),
+  /** 缓存命中或 304 重校验完成 / Cache hit or 304 revalidated. */
   CACHE_HIT(2),
+  /** 下载并提交完成 / Download completed and committed. */
   COMPLETED(3),
-  CANCELED(4),
-  FAILED(5);
+  /** 已暂停并保留断点 / Download paused with checkpoint preserved. */
+  PAUSED(4),
+  /** 已取消 / Download canceled. */
+  CANCELED(5),
+  /** 下载或校验失败 / Download or checksum verification failed. */
+  FAILED(6);
 
   @Keep
   companion object {
@@ -340,20 +379,55 @@ enum class WireCacheTransferState(val raw: Int) {
   }
 }
 
-/** Generated class from Pigeon that represents data sent in messages. */
+/**
+ * 传输层全局缓存配置消息。
+ *
+ * Wire message carrying global cache manager configuration.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
 @Keep
 data class WireCacheManagerConfig (
+  /** 最大磁盘缓存字节数 / Maximum disk cache bytes. */
   val maxDiskCacheBytes: Long,
+  /** 最大缓存条目数 / Maximum cached entries. */
   val maxEntries: Long,
+  /** 默认 TTL（秒）/ Default TTL in seconds. */
   val defaultTtlSeconds: Long,
+  /** 淘汰策略 / Eviction policy. */
   val evictionPolicy: WireCacheEvictionPolicy,
+  /** 缓存子目录名 / Cache subdirectory name. */
   val cacheSubdirectory: String,
+  /** 最大并发文件下载数 / Maximum concurrent file downloads. */
   val maxConcurrentDownloads: Long,
+  /** 连接超时（毫秒）/ Connect timeout in ms. */
   val connectTimeoutMs: Long,
+  /** 读取超时（毫秒）/ Read timeout in ms. */
   val readTimeoutMs: Long,
+  /** 默认请求头 / Default HTTP headers. */
   val defaultHeaders: Map<String, String>,
+  /** 是否遵循 HTTP 缓存头 / Whether to respect HTTP cache headers. */
   val respectHttpCacheHeaders: Boolean,
-  val autoTrimOnWrite: Boolean
+  /** 写入后是否自动裁剪 / Whether to auto-trim on write. */
+  val autoTrimOnWrite: Boolean,
+  /** 是否默认启用多线程分片下载 / Whether to enable chunked download by default. */
+  val enableChunkedDownload: Boolean,
+  /** 单文件分片并发线程数 / Concurrent threads per chunked download. */
+  val chunkDownloadThreads: Long,
+  /** 启用分片下载的最小文件体积阈值（字节）/ Minimum file size threshold for chunked download. */
+  val minChunkedDownloadBytes: Long,
+  /** 单个分片的目标大小（字节）/ Target size per chunk in bytes. */
+  val chunkSizeBytes: Long,
+  /** 是否启用磁盘断点续传 / Whether to enable disk-backed resumable downloads. */
+  val enableResumableDownload: Boolean,
+  /** 单分片最大重试次数 / Max retries per chunk. */
+  val maxChunkRetries: Long,
+  /** 分片重试基础延迟（毫秒）/ Base chunk retry delay in ms. */
+  val chunkRetryDelayMs: Long,
+  /** 未完成断点临时文件保留时长（秒）/ Retention TTL in seconds for incomplete checkpoints. */
+  val incompleteDownloadTtlSeconds: Long,
+  /** 全局同时活跃下载/分片 HTTP 连接总数上限 / Global limit on active download/chunk HTTP connections. */
+  val maxTotalDownloadConnections: Long
 )
  {
   companion object {
@@ -369,7 +443,16 @@ data class WireCacheManagerConfig (
       val defaultHeaders = pigeonVar_list[8] as Map<String, String>
       val respectHttpCacheHeaders = pigeonVar_list[9] as Boolean
       val autoTrimOnWrite = pigeonVar_list[10] as Boolean
-      return WireCacheManagerConfig(maxDiskCacheBytes, maxEntries, defaultTtlSeconds, evictionPolicy, cacheSubdirectory, maxConcurrentDownloads, connectTimeoutMs, readTimeoutMs, defaultHeaders, respectHttpCacheHeaders, autoTrimOnWrite)
+      val enableChunkedDownload = pigeonVar_list[11] as Boolean
+      val chunkDownloadThreads = pigeonVar_list[12] as Long
+      val minChunkedDownloadBytes = pigeonVar_list[13] as Long
+      val chunkSizeBytes = pigeonVar_list[14] as Long
+      val enableResumableDownload = pigeonVar_list[15] as Boolean
+      val maxChunkRetries = pigeonVar_list[16] as Long
+      val chunkRetryDelayMs = pigeonVar_list[17] as Long
+      val incompleteDownloadTtlSeconds = pigeonVar_list[18] as Long
+      val maxTotalDownloadConnections = pigeonVar_list[19] as Long
+      return WireCacheManagerConfig(maxDiskCacheBytes, maxEntries, defaultTtlSeconds, evictionPolicy, cacheSubdirectory, maxConcurrentDownloads, connectTimeoutMs, readTimeoutMs, defaultHeaders, respectHttpCacheHeaders, autoTrimOnWrite, enableChunkedDownload, chunkDownloadThreads, minChunkedDownloadBytes, chunkSizeBytes, enableResumableDownload, maxChunkRetries, chunkRetryDelayMs, incompleteDownloadTtlSeconds, maxTotalDownloadConnections)
     }
   }
   fun toList(): List<Any?> {
@@ -385,6 +468,15 @@ data class WireCacheManagerConfig (
       defaultHeaders,
       respectHttpCacheHeaders,
       autoTrimOnWrite,
+      enableChunkedDownload,
+      chunkDownloadThreads,
+      minChunkedDownloadBytes,
+      chunkSizeBytes,
+      enableResumableDownload,
+      maxChunkRetries,
+      chunkRetryDelayMs,
+      incompleteDownloadTtlSeconds,
+      maxTotalDownloadConnections,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -395,7 +487,7 @@ data class WireCacheManagerConfig (
       return true
     }
     val other = other as WireCacheManagerConfig
-    return CacheMessagesPigeonUtils.deepEquals(this.maxDiskCacheBytes, other.maxDiskCacheBytes) && CacheMessagesPigeonUtils.deepEquals(this.maxEntries, other.maxEntries) && CacheMessagesPigeonUtils.deepEquals(this.defaultTtlSeconds, other.defaultTtlSeconds) && CacheMessagesPigeonUtils.deepEquals(this.evictionPolicy, other.evictionPolicy) && CacheMessagesPigeonUtils.deepEquals(this.cacheSubdirectory, other.cacheSubdirectory) && CacheMessagesPigeonUtils.deepEquals(this.maxConcurrentDownloads, other.maxConcurrentDownloads) && CacheMessagesPigeonUtils.deepEquals(this.connectTimeoutMs, other.connectTimeoutMs) && CacheMessagesPigeonUtils.deepEquals(this.readTimeoutMs, other.readTimeoutMs) && CacheMessagesPigeonUtils.deepEquals(this.defaultHeaders, other.defaultHeaders) && CacheMessagesPigeonUtils.deepEquals(this.respectHttpCacheHeaders, other.respectHttpCacheHeaders) && CacheMessagesPigeonUtils.deepEquals(this.autoTrimOnWrite, other.autoTrimOnWrite)
+    return CacheMessagesPigeonUtils.deepEquals(this.maxDiskCacheBytes, other.maxDiskCacheBytes) && CacheMessagesPigeonUtils.deepEquals(this.maxEntries, other.maxEntries) && CacheMessagesPigeonUtils.deepEquals(this.defaultTtlSeconds, other.defaultTtlSeconds) && CacheMessagesPigeonUtils.deepEquals(this.evictionPolicy, other.evictionPolicy) && CacheMessagesPigeonUtils.deepEquals(this.cacheSubdirectory, other.cacheSubdirectory) && CacheMessagesPigeonUtils.deepEquals(this.maxConcurrentDownloads, other.maxConcurrentDownloads) && CacheMessagesPigeonUtils.deepEquals(this.connectTimeoutMs, other.connectTimeoutMs) && CacheMessagesPigeonUtils.deepEquals(this.readTimeoutMs, other.readTimeoutMs) && CacheMessagesPigeonUtils.deepEquals(this.defaultHeaders, other.defaultHeaders) && CacheMessagesPigeonUtils.deepEquals(this.respectHttpCacheHeaders, other.respectHttpCacheHeaders) && CacheMessagesPigeonUtils.deepEquals(this.autoTrimOnWrite, other.autoTrimOnWrite) && CacheMessagesPigeonUtils.deepEquals(this.enableChunkedDownload, other.enableChunkedDownload) && CacheMessagesPigeonUtils.deepEquals(this.chunkDownloadThreads, other.chunkDownloadThreads) && CacheMessagesPigeonUtils.deepEquals(this.minChunkedDownloadBytes, other.minChunkedDownloadBytes) && CacheMessagesPigeonUtils.deepEquals(this.chunkSizeBytes, other.chunkSizeBytes) && CacheMessagesPigeonUtils.deepEquals(this.enableResumableDownload, other.enableResumableDownload) && CacheMessagesPigeonUtils.deepEquals(this.maxChunkRetries, other.maxChunkRetries) && CacheMessagesPigeonUtils.deepEquals(this.chunkRetryDelayMs, other.chunkRetryDelayMs) && CacheMessagesPigeonUtils.deepEquals(this.incompleteDownloadTtlSeconds, other.incompleteDownloadTtlSeconds) && CacheMessagesPigeonUtils.deepEquals(this.maxTotalDownloadConnections, other.maxTotalDownloadConnections)
   }
 
   override fun hashCode(): Int {
@@ -411,27 +503,61 @@ data class WireCacheManagerConfig (
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.defaultHeaders)
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.respectHttpCacheHeaders)
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.autoTrimOnWrite)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.enableChunkedDownload)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.chunkDownloadThreads)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.minChunkedDownloadBytes)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.chunkSizeBytes)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.enableResumableDownload)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.maxChunkRetries)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.chunkRetryDelayMs)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.incompleteDownloadTtlSeconds)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.maxTotalDownloadConnections)
     return result
   }
   override fun toString(): String {
-    return "WireCacheManagerConfig(maxDiskCacheBytes=$maxDiskCacheBytes, maxEntries=$maxEntries, defaultTtlSeconds=$defaultTtlSeconds, evictionPolicy=$evictionPolicy, cacheSubdirectory=$cacheSubdirectory, maxConcurrentDownloads=$maxConcurrentDownloads, connectTimeoutMs=$connectTimeoutMs, readTimeoutMs=$readTimeoutMs, defaultHeaders=$defaultHeaders, respectHttpCacheHeaders=$respectHttpCacheHeaders, autoTrimOnWrite=$autoTrimOnWrite)"
+    return "WireCacheManagerConfig(maxDiskCacheBytes=$maxDiskCacheBytes, maxEntries=$maxEntries, defaultTtlSeconds=$defaultTtlSeconds, evictionPolicy=$evictionPolicy, cacheSubdirectory=$cacheSubdirectory, maxConcurrentDownloads=$maxConcurrentDownloads, connectTimeoutMs=$connectTimeoutMs, readTimeoutMs=$readTimeoutMs, defaultHeaders=$defaultHeaders, respectHttpCacheHeaders=$respectHttpCacheHeaders, autoTrimOnWrite=$autoTrimOnWrite, enableChunkedDownload=$enableChunkedDownload, chunkDownloadThreads=$chunkDownloadThreads, minChunkedDownloadBytes=$minChunkedDownloadBytes, chunkSizeBytes=$chunkSizeBytes, enableResumableDownload=$enableResumableDownload, maxChunkRetries=$maxChunkRetries, chunkRetryDelayMs=$chunkRetryDelayMs, incompleteDownloadTtlSeconds=$incompleteDownloadTtlSeconds, maxTotalDownloadConnections=$maxTotalDownloadConnections)"
   }
 }
 
-/** Generated class from Pigeon that represents data sent in messages. */
+/**
+ * 传输层单次下载请求消息。
+ *
+ * Wire message representing a single file download request.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
 @Keep
 data class WireCacheRequest (
+  /** 远程下载 URL / Remote download URL. */
   val url: String,
+  /** 可选自定义缓存键 / Optional custom cache key. */
   val customKey: String? = null,
+  /** 可选分组标签 / Optional category tag. */
   val tag: String? = null,
+  /** 可选文件扩展名 / Optional file extension. */
   val fileExtension: String? = null,
+  /** 请求级 HTTP 头 / Request-specific HTTP headers. */
   val headers: Map<String, String>,
+  /** 可选 TTL（秒）/ Optional TTL in seconds. */
   val ttlSeconds: Long? = null,
+  /** 是否强制刷新 / Whether to force refresh. */
   val forceRefresh: Boolean,
+  /** 失败时是否回退过期缓存 / Whether to fall back to stale cache on error. */
   val fallbackToCacheOnError: Boolean,
+  /** 是否置顶 / Whether to pin the entry. */
   val pinned: Boolean,
+  /** 校验和算法 / Checksum algorithm. */
   val checksumAlgorithm: WireCacheChecksumAlgorithm,
-  val expectedChecksum: String? = null
+  /** 期望校验摘要 / Expected checksum digest. */
+  val expectedChecksum: String? = null,
+  /** 可选单请求级分片下载开关 / Optional per-request chunked download override. */
+  val enableChunkedDownload: Boolean? = null,
+  /** 可选单请求级分片并发线程数 / Optional per-request chunk download thread count. */
+  val chunkDownloadThreads: Long? = null,
+  /** 可选单请求级分片大小（字节）/ Optional per-request target chunk size in bytes. */
+  val chunkSizeBytes: Long? = null,
+  /** 可选单请求级断点续传开关 / Optional per-request resumable download override. */
+  val enableResumableDownload: Boolean? = null
 )
  {
   companion object {
@@ -447,7 +573,11 @@ data class WireCacheRequest (
       val pinned = pigeonVar_list[8] as Boolean
       val checksumAlgorithm = pigeonVar_list[9] as WireCacheChecksumAlgorithm
       val expectedChecksum = pigeonVar_list[10] as String?
-      return WireCacheRequest(url, customKey, tag, fileExtension, headers, ttlSeconds, forceRefresh, fallbackToCacheOnError, pinned, checksumAlgorithm, expectedChecksum)
+      val enableChunkedDownload = pigeonVar_list[11] as Boolean?
+      val chunkDownloadThreads = pigeonVar_list[12] as Long?
+      val chunkSizeBytes = pigeonVar_list[13] as Long?
+      val enableResumableDownload = pigeonVar_list[14] as Boolean?
+      return WireCacheRequest(url, customKey, tag, fileExtension, headers, ttlSeconds, forceRefresh, fallbackToCacheOnError, pinned, checksumAlgorithm, expectedChecksum, enableChunkedDownload, chunkDownloadThreads, chunkSizeBytes, enableResumableDownload)
     }
   }
   fun toList(): List<Any?> {
@@ -463,6 +593,10 @@ data class WireCacheRequest (
       pinned,
       checksumAlgorithm,
       expectedChecksum,
+      enableChunkedDownload,
+      chunkDownloadThreads,
+      chunkSizeBytes,
+      enableResumableDownload,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -473,7 +607,7 @@ data class WireCacheRequest (
       return true
     }
     val other = other as WireCacheRequest
-    return CacheMessagesPigeonUtils.deepEquals(this.url, other.url) && CacheMessagesPigeonUtils.deepEquals(this.customKey, other.customKey) && CacheMessagesPigeonUtils.deepEquals(this.tag, other.tag) && CacheMessagesPigeonUtils.deepEquals(this.fileExtension, other.fileExtension) && CacheMessagesPigeonUtils.deepEquals(this.headers, other.headers) && CacheMessagesPigeonUtils.deepEquals(this.ttlSeconds, other.ttlSeconds) && CacheMessagesPigeonUtils.deepEquals(this.forceRefresh, other.forceRefresh) && CacheMessagesPigeonUtils.deepEquals(this.fallbackToCacheOnError, other.fallbackToCacheOnError) && CacheMessagesPigeonUtils.deepEquals(this.pinned, other.pinned) && CacheMessagesPigeonUtils.deepEquals(this.checksumAlgorithm, other.checksumAlgorithm) && CacheMessagesPigeonUtils.deepEquals(this.expectedChecksum, other.expectedChecksum)
+    return CacheMessagesPigeonUtils.deepEquals(this.url, other.url) && CacheMessagesPigeonUtils.deepEquals(this.customKey, other.customKey) && CacheMessagesPigeonUtils.deepEquals(this.tag, other.tag) && CacheMessagesPigeonUtils.deepEquals(this.fileExtension, other.fileExtension) && CacheMessagesPigeonUtils.deepEquals(this.headers, other.headers) && CacheMessagesPigeonUtils.deepEquals(this.ttlSeconds, other.ttlSeconds) && CacheMessagesPigeonUtils.deepEquals(this.forceRefresh, other.forceRefresh) && CacheMessagesPigeonUtils.deepEquals(this.fallbackToCacheOnError, other.fallbackToCacheOnError) && CacheMessagesPigeonUtils.deepEquals(this.pinned, other.pinned) && CacheMessagesPigeonUtils.deepEquals(this.checksumAlgorithm, other.checksumAlgorithm) && CacheMessagesPigeonUtils.deepEquals(this.expectedChecksum, other.expectedChecksum) && CacheMessagesPigeonUtils.deepEquals(this.enableChunkedDownload, other.enableChunkedDownload) && CacheMessagesPigeonUtils.deepEquals(this.chunkDownloadThreads, other.chunkDownloadThreads) && CacheMessagesPigeonUtils.deepEquals(this.chunkSizeBytes, other.chunkSizeBytes) && CacheMessagesPigeonUtils.deepEquals(this.enableResumableDownload, other.enableResumableDownload)
   }
 
   override fun hashCode(): Int {
@@ -489,30 +623,55 @@ data class WireCacheRequest (
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.pinned)
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.checksumAlgorithm)
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.expectedChecksum)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.enableChunkedDownload)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.chunkDownloadThreads)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.chunkSizeBytes)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.enableResumableDownload)
     return result
   }
   override fun toString(): String {
-    return "WireCacheRequest(url=$url, customKey=$customKey, tag=$tag, fileExtension=$fileExtension, headers=$headers, ttlSeconds=$ttlSeconds, forceRefresh=$forceRefresh, fallbackToCacheOnError=$fallbackToCacheOnError, pinned=$pinned, checksumAlgorithm=$checksumAlgorithm, expectedChecksum=$expectedChecksum)"
+    return "WireCacheRequest(url=$url, customKey=$customKey, tag=$tag, fileExtension=$fileExtension, headers=$headers, ttlSeconds=$ttlSeconds, forceRefresh=$forceRefresh, fallbackToCacheOnError=$fallbackToCacheOnError, pinned=$pinned, checksumAlgorithm=$checksumAlgorithm, expectedChecksum=$expectedChecksum, enableChunkedDownload=$enableChunkedDownload, chunkDownloadThreads=$chunkDownloadThreads, chunkSizeBytes=$chunkSizeBytes, enableResumableDownload=$enableResumableDownload)"
   }
 }
 
-/** Generated class from Pigeon that represents data sent in messages. */
+/**
+ * 传输层缓存条目元数据消息。
+ *
+ * Wire message representing metadata of a cached entry.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
 @Keep
 data class WireCacheEntry (
+  /** 缓存键 / Cache key. */
   val key: String,
+  /** 原始 URL / Source URL. */
   val url: String,
+  /** 本地文件路径 / Local file path. */
   val filePath: String,
+  /** 文件字节数 / File size in bytes. */
   val sizeBytes: Long,
+  /** 创建时间戳（毫秒）/ Creation timestamp in ms. */
   val createdAtMs: Long,
+  /** 最近访问时间戳（毫秒）/ Last access timestamp in ms. */
   val lastAccessedAtMs: Long,
+  /** 过期时间戳（毫秒）/ Expiration timestamp in ms. */
   val expiresAtMs: Long,
+  /** 命中次数 / Hit count. */
   val hitCount: Long,
+  /** 可选分组标签 / Optional tag. */
   val tag: String? = null,
+  /** 可选 MIME 类型 / Optional MIME type. */
   val mimeType: String? = null,
+  /** 可选 ETag / Optional HTTP ETag. */
   val eTag: String? = null,
+  /** 可选 Last-Modified / Optional HTTP Last-Modified. */
   val lastModified: String? = null,
+  /** 可选校验摘要 / Optional checksum digest. */
   val checksum: String? = null,
+  /** 校验和算法 / Checksum algorithm. */
   val checksumAlgorithm: WireCacheChecksumAlgorithm,
+  /** 是否置顶 / Whether pinned. */
   val pinned: Boolean
 )
  {
@@ -590,13 +749,31 @@ data class WireCacheEntry (
   }
 }
 
-/** Generated class from Pigeon that represents data sent in messages. */
+/**
+ * 传输层下载结果消息。
+ *
+ * Wire message representing the outcome of a download/cache fetch operation.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
 @Keep
 data class WireCacheFetchResult (
+  /** 缓存条目元数据 / Cached entry metadata. */
   val entry: WireCacheEntry? = null,
+  /** 结果来源 / Result source. */
   val source: WireCacheResultSource,
+  /** 可选 HTTP 状态码 / Optional HTTP status code. */
   val httpStatusCode: Long? = null,
-  val elapsedMs: Long
+  /** 总耗时（毫秒）/ Elapsed duration in ms. */
+  val elapsedMs: Long,
+  /** 是否实际使用了多线程分片下载 / Whether multi-threaded chunked download was used. */
+  val usedChunkedDownload: Boolean,
+  /** 是否从磁盘断点续传恢复 / Whether resumed from a disk checkpoint. */
+  val resumedFromPartial: Boolean,
+  /** 实际下载分片总数 / Total number of chunks downloaded. */
+  val chunkCount: Long,
+  /** 实际使用的最大并发线程数 / Maximum concurrent threads used. */
+  val threadsUsed: Long
 )
  {
   companion object {
@@ -605,7 +782,11 @@ data class WireCacheFetchResult (
       val source = pigeonVar_list[1] as WireCacheResultSource
       val httpStatusCode = pigeonVar_list[2] as Long?
       val elapsedMs = pigeonVar_list[3] as Long
-      return WireCacheFetchResult(entry, source, httpStatusCode, elapsedMs)
+      val usedChunkedDownload = pigeonVar_list[4] as Boolean
+      val resumedFromPartial = pigeonVar_list[5] as Boolean
+      val chunkCount = pigeonVar_list[6] as Long
+      val threadsUsed = pigeonVar_list[7] as Long
+      return WireCacheFetchResult(entry, source, httpStatusCode, elapsedMs, usedChunkedDownload, resumedFromPartial, chunkCount, threadsUsed)
     }
   }
   fun toList(): List<Any?> {
@@ -614,6 +795,10 @@ data class WireCacheFetchResult (
       source,
       httpStatusCode,
       elapsedMs,
+      usedChunkedDownload,
+      resumedFromPartial,
+      chunkCount,
+      threadsUsed,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -624,7 +809,7 @@ data class WireCacheFetchResult (
       return true
     }
     val other = other as WireCacheFetchResult
-    return CacheMessagesPigeonUtils.deepEquals(this.entry, other.entry) && CacheMessagesPigeonUtils.deepEquals(this.source, other.source) && CacheMessagesPigeonUtils.deepEquals(this.httpStatusCode, other.httpStatusCode) && CacheMessagesPigeonUtils.deepEquals(this.elapsedMs, other.elapsedMs)
+    return CacheMessagesPigeonUtils.deepEquals(this.entry, other.entry) && CacheMessagesPigeonUtils.deepEquals(this.source, other.source) && CacheMessagesPigeonUtils.deepEquals(this.httpStatusCode, other.httpStatusCode) && CacheMessagesPigeonUtils.deepEquals(this.elapsedMs, other.elapsedMs) && CacheMessagesPigeonUtils.deepEquals(this.usedChunkedDownload, other.usedChunkedDownload) && CacheMessagesPigeonUtils.deepEquals(this.resumedFromPartial, other.resumedFromPartial) && CacheMessagesPigeonUtils.deepEquals(this.chunkCount, other.chunkCount) && CacheMessagesPigeonUtils.deepEquals(this.threadsUsed, other.threadsUsed)
   }
 
   override fun hashCode(): Int {
@@ -633,23 +818,52 @@ data class WireCacheFetchResult (
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.source)
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.httpStatusCode)
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.elapsedMs)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.usedChunkedDownload)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.resumedFromPartial)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.chunkCount)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.threadsUsed)
     return result
   }
   override fun toString(): String {
-    return "WireCacheFetchResult(entry=$entry, source=$source, httpStatusCode=$httpStatusCode, elapsedMs=$elapsedMs)"
+    return "WireCacheFetchResult(entry=$entry, source=$source, httpStatusCode=$httpStatusCode, elapsedMs=$elapsedMs, usedChunkedDownload=$usedChunkedDownload, resumedFromPartial=$resumedFromPartial, chunkCount=$chunkCount, threadsUsed=$threadsUsed)"
   }
 }
 
-/** Generated class from Pigeon that represents data sent in messages. */
+/**
+ * 传输层实时进度事件消息。
+ *
+ * Wire message representing a real-time download progress event.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
 @Keep
 data class WireCacheProgressEvent (
+  /** 缓存键 / Cache key. */
   val key: String,
+  /** 源 URL / Source URL. */
   val url: String,
+  /** 传输状态 / Transfer state. */
   val state: WireCacheTransferState,
+  /** 已接收字节数 / Cumulative bytes received. */
   val bytesReceived: Long,
+  /** 总字节数 / Expected total bytes. */
   val totalBytes: Long,
+  /** 可选文件路径 / Optional file path. */
   val filePath: String? = null,
-  val errorMessage: String? = null
+  /** 可选错误消息 / Optional error message. */
+  val errorMessage: String? = null,
+  /** 实时下载速率（字节/秒）/ Real-time speed in bytes per second. */
+  val speedBytesPerSecond: Long,
+  /** 当前活跃线程数 / Active chunk threads. */
+  val activeThreads: Long,
+  /** 已完成分片数 / Completed chunks. */
+  val completedChunks: Long,
+  /** 总分片数 / Total chunks. */
+  val totalChunks: Long,
+  /** 是否处于分片模式 / Whether chunked mode is active. */
+  val isChunked: Boolean,
+  /** 是否从历史断点恢复 / Whether resumed from checkpoint. */
+  val isResumed: Boolean
 )
  {
   companion object {
@@ -661,7 +875,13 @@ data class WireCacheProgressEvent (
       val totalBytes = pigeonVar_list[4] as Long
       val filePath = pigeonVar_list[5] as String?
       val errorMessage = pigeonVar_list[6] as String?
-      return WireCacheProgressEvent(key, url, state, bytesReceived, totalBytes, filePath, errorMessage)
+      val speedBytesPerSecond = pigeonVar_list[7] as Long
+      val activeThreads = pigeonVar_list[8] as Long
+      val completedChunks = pigeonVar_list[9] as Long
+      val totalChunks = pigeonVar_list[10] as Long
+      val isChunked = pigeonVar_list[11] as Boolean
+      val isResumed = pigeonVar_list[12] as Boolean
+      return WireCacheProgressEvent(key, url, state, bytesReceived, totalBytes, filePath, errorMessage, speedBytesPerSecond, activeThreads, completedChunks, totalChunks, isChunked, isResumed)
     }
   }
   fun toList(): List<Any?> {
@@ -673,6 +893,12 @@ data class WireCacheProgressEvent (
       totalBytes,
       filePath,
       errorMessage,
+      speedBytesPerSecond,
+      activeThreads,
+      completedChunks,
+      totalChunks,
+      isChunked,
+      isResumed,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -683,7 +909,7 @@ data class WireCacheProgressEvent (
       return true
     }
     val other = other as WireCacheProgressEvent
-    return CacheMessagesPigeonUtils.deepEquals(this.key, other.key) && CacheMessagesPigeonUtils.deepEquals(this.url, other.url) && CacheMessagesPigeonUtils.deepEquals(this.state, other.state) && CacheMessagesPigeonUtils.deepEquals(this.bytesReceived, other.bytesReceived) && CacheMessagesPigeonUtils.deepEquals(this.totalBytes, other.totalBytes) && CacheMessagesPigeonUtils.deepEquals(this.filePath, other.filePath) && CacheMessagesPigeonUtils.deepEquals(this.errorMessage, other.errorMessage)
+    return CacheMessagesPigeonUtils.deepEquals(this.key, other.key) && CacheMessagesPigeonUtils.deepEquals(this.url, other.url) && CacheMessagesPigeonUtils.deepEquals(this.state, other.state) && CacheMessagesPigeonUtils.deepEquals(this.bytesReceived, other.bytesReceived) && CacheMessagesPigeonUtils.deepEquals(this.totalBytes, other.totalBytes) && CacheMessagesPigeonUtils.deepEquals(this.filePath, other.filePath) && CacheMessagesPigeonUtils.deepEquals(this.errorMessage, other.errorMessage) && CacheMessagesPigeonUtils.deepEquals(this.speedBytesPerSecond, other.speedBytesPerSecond) && CacheMessagesPigeonUtils.deepEquals(this.activeThreads, other.activeThreads) && CacheMessagesPigeonUtils.deepEquals(this.completedChunks, other.completedChunks) && CacheMessagesPigeonUtils.deepEquals(this.totalChunks, other.totalChunks) && CacheMessagesPigeonUtils.deepEquals(this.isChunked, other.isChunked) && CacheMessagesPigeonUtils.deepEquals(this.isResumed, other.isResumed)
   }
 
   override fun hashCode(): Int {
@@ -695,25 +921,137 @@ data class WireCacheProgressEvent (
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.totalBytes)
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.filePath)
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.errorMessage)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.speedBytesPerSecond)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.activeThreads)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.completedChunks)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.totalChunks)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.isChunked)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.isResumed)
     return result
   }
   override fun toString(): String {
-    return "WireCacheProgressEvent(key=$key, url=$url, state=$state, bytesReceived=$bytesReceived, totalBytes=$totalBytes, filePath=$filePath, errorMessage=$errorMessage)"
+    return "WireCacheProgressEvent(key=$key, url=$url, state=$state, bytesReceived=$bytesReceived, totalBytes=$totalBytes, filePath=$filePath, errorMessage=$errorMessage, speedBytesPerSecond=$speedBytesPerSecond, activeThreads=$activeThreads, completedChunks=$completedChunks, totalChunks=$totalChunks, isChunked=$isChunked, isResumed=$isResumed)"
   }
 }
 
-/** Generated class from Pigeon that represents data sent in messages. */
+/**
+ * 传输层未完成断点下载记录消息。
+ *
+ * Wire message representing an incomplete download checkpoint on disk.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+@Keep
+data class WireCacheIncompleteDownload (
+  /** 缓存键 / Cache key. */
+  val key: String,
+  /** 原始 URL / Source URL. */
+  val url: String,
+  /** 文件总字节数 / Total file size in bytes. */
+  val totalBytes: Long,
+  /** 已落盘字节数 / Persisted bytes so far. */
+  val downloadedBytes: Long,
+  /** 总分片数 / Total chunk count. */
+  val totalChunks: Long,
+  /** 已完成分片数 / Completed chunk count. */
+  val completedChunks: Long,
+  /** 可选 ETag / Optional HTTP ETag. */
+  val eTag: String? = null,
+  /** 可选 Last-Modified / Optional HTTP Last-Modified. */
+  val lastModified: String? = null,
+  /** 最后更新时间戳（毫秒）/ Last updated timestamp in ms. */
+  val updatedAtMs: Long,
+  /** 过期时间戳（毫秒）/ Expiration timestamp in ms. */
+  val expiresAtMs: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): WireCacheIncompleteDownload {
+      val key = pigeonVar_list[0] as String
+      val url = pigeonVar_list[1] as String
+      val totalBytes = pigeonVar_list[2] as Long
+      val downloadedBytes = pigeonVar_list[3] as Long
+      val totalChunks = pigeonVar_list[4] as Long
+      val completedChunks = pigeonVar_list[5] as Long
+      val eTag = pigeonVar_list[6] as String?
+      val lastModified = pigeonVar_list[7] as String?
+      val updatedAtMs = pigeonVar_list[8] as Long
+      val expiresAtMs = pigeonVar_list[9] as Long
+      return WireCacheIncompleteDownload(key, url, totalBytes, downloadedBytes, totalChunks, completedChunks, eTag, lastModified, updatedAtMs, expiresAtMs)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      key,
+      url,
+      totalBytes,
+      downloadedBytes,
+      totalChunks,
+      completedChunks,
+      eTag,
+      lastModified,
+      updatedAtMs,
+      expiresAtMs,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as WireCacheIncompleteDownload
+    return CacheMessagesPigeonUtils.deepEquals(this.key, other.key) && CacheMessagesPigeonUtils.deepEquals(this.url, other.url) && CacheMessagesPigeonUtils.deepEquals(this.totalBytes, other.totalBytes) && CacheMessagesPigeonUtils.deepEquals(this.downloadedBytes, other.downloadedBytes) && CacheMessagesPigeonUtils.deepEquals(this.totalChunks, other.totalChunks) && CacheMessagesPigeonUtils.deepEquals(this.completedChunks, other.completedChunks) && CacheMessagesPigeonUtils.deepEquals(this.eTag, other.eTag) && CacheMessagesPigeonUtils.deepEquals(this.lastModified, other.lastModified) && CacheMessagesPigeonUtils.deepEquals(this.updatedAtMs, other.updatedAtMs) && CacheMessagesPigeonUtils.deepEquals(this.expiresAtMs, other.expiresAtMs)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.key)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.url)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.totalBytes)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.downloadedBytes)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.totalChunks)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.completedChunks)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.eTag)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.lastModified)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.updatedAtMs)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.expiresAtMs)
+    return result
+  }
+  override fun toString(): String {
+    return "WireCacheIncompleteDownload(key=$key, url=$url, totalBytes=$totalBytes, downloadedBytes=$downloadedBytes, totalChunks=$totalChunks, completedChunks=$completedChunks, eTag=$eTag, lastModified=$lastModified, updatedAtMs=$updatedAtMs, expiresAtMs=$expiresAtMs)"
+  }
+}
+
+/**
+ * 传输层缓存统计信息消息。
+ *
+ * Wire message carrying aggregated cache statistics.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
 @Keep
 data class WireCacheStats (
+  /** 总条目数 / Total entries. */
   val totalEntries: Long,
+  /** 总字节数 / Total bytes. */
   val totalBytes: Long,
+  /** 过期条目数 / Expired entries. */
   val expiredEntries: Long,
+  /** 置顶条目数 / Pinned entries. */
   val pinnedEntries: Long,
+  /** 最大磁盘配额字节数 / Max disk cache quota bytes. */
   val maxDiskCacheBytes: Long,
+  /** 缓存目录路径 / Cache directory path. */
   val cacheDirectoryPath: String,
+  /** 累计命中次数 / Cumulative hits. */
   val hitCount: Long,
+  /** 累计未命中次数 / Cumulative misses. */
   val missCount: Long,
+  /** 累计淘汰次数 / Cumulative evictions. */
   val evictionCount: Long,
+  /** 分标签字节分布 / Bytes grouped by tag. */
   val bytesByTag: Map<String, Long>
 )
  {
@@ -776,16 +1114,33 @@ data class WireCacheStats (
   }
 }
 
-/** Generated class from Pigeon that represents data sent in messages. */
+/**
+ * 传输层宿主平台能力消息。
+ *
+ * Wire message describing host platform caching capabilities.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
 @Keep
 data class WireCachePlatformCapabilities (
+  /** 平台名称 / Platform name. */
   val platformName: String,
+  /** 是否支持文件系统路径 / Whether filesystem paths are supported. */
   val supportsFileSystemPaths: Boolean,
+  /** 是否支持 HTTP 304 条件重校验 / Whether conditional HTTP revalidation is supported. */
   val supportsConditionalHttpRevalidation: Boolean,
+  /** 是否支持原生加密哈希 / Whether native crypto hashing is supported. */
   val supportsNativeCryptoHash: Boolean,
+  /** 是否支持低空间自动清理 / Whether low-disk-space eviction notifications are supported. */
   val supportsLowDiskSpaceNotifications: Boolean,
+  /** 底层存储机制描述 / Storage mechanism description. */
   val storageMechanism: String,
-  val defaultCacheRootPath: String
+  /** 默认缓存根路径 / Default cache root path. */
+  val defaultCacheRootPath: String,
+  /** 是否支持多线程分片下载 / Whether multi-threaded chunked download is supported. */
+  val supportsChunkedDownload: Boolean,
+  /** 是否支持断点续传 / Whether resumable download is supported. */
+  val supportsResumableDownload: Boolean
 )
  {
   companion object {
@@ -797,7 +1152,9 @@ data class WireCachePlatformCapabilities (
       val supportsLowDiskSpaceNotifications = pigeonVar_list[4] as Boolean
       val storageMechanism = pigeonVar_list[5] as String
       val defaultCacheRootPath = pigeonVar_list[6] as String
-      return WireCachePlatformCapabilities(platformName, supportsFileSystemPaths, supportsConditionalHttpRevalidation, supportsNativeCryptoHash, supportsLowDiskSpaceNotifications, storageMechanism, defaultCacheRootPath)
+      val supportsChunkedDownload = pigeonVar_list[7] as Boolean
+      val supportsResumableDownload = pigeonVar_list[8] as Boolean
+      return WireCachePlatformCapabilities(platformName, supportsFileSystemPaths, supportsConditionalHttpRevalidation, supportsNativeCryptoHash, supportsLowDiskSpaceNotifications, storageMechanism, defaultCacheRootPath, supportsChunkedDownload, supportsResumableDownload)
     }
   }
   fun toList(): List<Any?> {
@@ -809,6 +1166,8 @@ data class WireCachePlatformCapabilities (
       supportsLowDiskSpaceNotifications,
       storageMechanism,
       defaultCacheRootPath,
+      supportsChunkedDownload,
+      supportsResumableDownload,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -819,7 +1178,7 @@ data class WireCachePlatformCapabilities (
       return true
     }
     val other = other as WireCachePlatformCapabilities
-    return CacheMessagesPigeonUtils.deepEquals(this.platformName, other.platformName) && CacheMessagesPigeonUtils.deepEquals(this.supportsFileSystemPaths, other.supportsFileSystemPaths) && CacheMessagesPigeonUtils.deepEquals(this.supportsConditionalHttpRevalidation, other.supportsConditionalHttpRevalidation) && CacheMessagesPigeonUtils.deepEquals(this.supportsNativeCryptoHash, other.supportsNativeCryptoHash) && CacheMessagesPigeonUtils.deepEquals(this.supportsLowDiskSpaceNotifications, other.supportsLowDiskSpaceNotifications) && CacheMessagesPigeonUtils.deepEquals(this.storageMechanism, other.storageMechanism) && CacheMessagesPigeonUtils.deepEquals(this.defaultCacheRootPath, other.defaultCacheRootPath)
+    return CacheMessagesPigeonUtils.deepEquals(this.platformName, other.platformName) && CacheMessagesPigeonUtils.deepEquals(this.supportsFileSystemPaths, other.supportsFileSystemPaths) && CacheMessagesPigeonUtils.deepEquals(this.supportsConditionalHttpRevalidation, other.supportsConditionalHttpRevalidation) && CacheMessagesPigeonUtils.deepEquals(this.supportsNativeCryptoHash, other.supportsNativeCryptoHash) && CacheMessagesPigeonUtils.deepEquals(this.supportsLowDiskSpaceNotifications, other.supportsLowDiskSpaceNotifications) && CacheMessagesPigeonUtils.deepEquals(this.storageMechanism, other.storageMechanism) && CacheMessagesPigeonUtils.deepEquals(this.defaultCacheRootPath, other.defaultCacheRootPath) && CacheMessagesPigeonUtils.deepEquals(this.supportsChunkedDownload, other.supportsChunkedDownload) && CacheMessagesPigeonUtils.deepEquals(this.supportsResumableDownload, other.supportsResumableDownload)
   }
 
   override fun hashCode(): Int {
@@ -831,10 +1190,12 @@ data class WireCachePlatformCapabilities (
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.supportsLowDiskSpaceNotifications)
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.storageMechanism)
     result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.defaultCacheRootPath)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.supportsChunkedDownload)
+    result = 31 * result + CacheMessagesPigeonUtils.deepHash(this.supportsResumableDownload)
     return result
   }
   override fun toString(): String {
-    return "WireCachePlatformCapabilities(platformName=$platformName, supportsFileSystemPaths=$supportsFileSystemPaths, supportsConditionalHttpRevalidation=$supportsConditionalHttpRevalidation, supportsNativeCryptoHash=$supportsNativeCryptoHash, supportsLowDiskSpaceNotifications=$supportsLowDiskSpaceNotifications, storageMechanism=$storageMechanism, defaultCacheRootPath=$defaultCacheRootPath)"
+    return "WireCachePlatformCapabilities(platformName=$platformName, supportsFileSystemPaths=$supportsFileSystemPaths, supportsConditionalHttpRevalidation=$supportsConditionalHttpRevalidation, supportsNativeCryptoHash=$supportsNativeCryptoHash, supportsLowDiskSpaceNotifications=$supportsLowDiskSpaceNotifications, storageMechanism=$storageMechanism, defaultCacheRootPath=$defaultCacheRootPath, supportsChunkedDownload=$supportsChunkedDownload, supportsResumableDownload=$supportsResumableDownload)"
   }
 }
 private open class CacheMessagesPigeonCodec : StandardMessageCodec() {
@@ -887,10 +1248,15 @@ private open class CacheMessagesPigeonCodec : StandardMessageCodec() {
       }
       138.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          WireCacheStats.fromList(it)
+          WireCacheIncompleteDownload.fromList(it)
         }
       }
       139.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          WireCacheStats.fromList(it)
+        }
+      }
+      140.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
           WireCachePlatformCapabilities.fromList(it)
         }
@@ -936,12 +1302,16 @@ private open class CacheMessagesPigeonCodec : StandardMessageCodec() {
         stream.write(137)
         writeValue(stream, value.toList())
       }
-      is WireCacheStats -> {
+      is WireCacheIncompleteDownload -> {
         stream.write(138)
         writeValue(stream, value.toList())
       }
-      is WireCachePlatformCapabilities -> {
+      is WireCacheStats -> {
         stream.write(139)
+        writeValue(stream, value.toList())
+      }
+      is WireCachePlatformCapabilities -> {
+        stream.write(140)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -978,23 +1348,259 @@ private object CacheMessagesPigeonInteropCodec : CacheMessagesPigeonCodec() {
 val CacheHostApiInstances: MutableMap<String, MutableList<CacheHostApiRegistrar>> = mutableMapOf()
 @Keep
 interface CacheHostApi {
+  /**
+   * 应用全局缓存配置。
+   *
+   * Applies global cache manager configuration.
+   *
+   * 参数 / Parameters:
+   * - [config]: 全局配置消息 / Wire configuration payload.
+   */
   suspend fun configure(config: WireCacheManagerConfig)
+  /**
+   * 拉取或命中缓存文件。
+   *
+   * Downloads or resolves a cached file.
+   *
+   * 参数 / Parameters:
+   * - [request]: 下载请求消息 / Wire request payload.
+   *
+   * 返回 / Returns:
+   * 下载或缓存命中结果 / Resolved [WireCacheFetchResult].
+   */
   suspend fun downloadFile(request: WireCacheRequest): WireCacheFetchResult
+  /**
+   * 并发预取多个请求。
+   *
+   * Prefetches multiple requests concurrently.
+   *
+   * 参数 / Parameters:
+   * - [requests]: 请求列表 / List of wire requests.
+   *
+   * 返回 / Returns:
+   * 预取成功的缓存条目列表 / List of resolved [WireCacheEntry] items.
+   */
   suspend fun prefetchAll(requests: List<WireCacheRequest>): List<WireCacheEntry>
-  fun cancelDownload(keyOrUrl: String): Boolean
+  /**
+   * 同步触发取消指定下载任务（可选异步清理临时断点文件）。
+   *
+   * Synchronously signals cancellation for an active download and optionally cleans up partial files.
+   *
+   * 参数 / Parameters:
+   * - [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+   * - [deletePartial]: 是否删除临时断点文件 / Whether to delete partial checkpoint files.
+   *
+   * 返回 / Returns:
+   * 若找到活跃任务则返回 `true` / `true` if an active download was found.
+   */
+  fun cancelDownload(keyOrUrl: String, deletePartial: Boolean): Boolean
+  /**
+   * 同步触发暂停指定下载任务，断点持久化在后台下载线程收尾完成。
+   *
+   * Synchronously signals pause for an active download; checkpoint flush completes on the worker thread.
+   *
+   * 参数 / Parameters:
+   * - [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+   *
+   * 返回 / Returns:
+   * 若找到活跃任务则返回 `true` / `true` if an active download was found.
+   */
+  fun pauseDownload(keyOrUrl: String): Boolean
+  /**
+   * 列出所有有效（未过期）的未完成断点下载记录。
+   *
+   * Lists all valid (non-expired) incomplete download checkpoints.
+   *
+   * 返回 / Returns:
+   * 按 `updatedAtMs` 倒序排列的断点列表 / List of [WireCacheIncompleteDownload] checkpoints.
+   */
+  suspend fun listIncompleteDownloads(): List<WireCacheIncompleteDownload>
+  /**
+   * 清理所有非进行中的未完成断点临时文件与元数据。
+   *
+   * Clears all non-active incomplete download files and metadata.
+   *
+   * 返回 / Returns:
+   * 被清理的断点条目数 / Number of removed checkpoints.
+   */
+  suspend fun clearIncompleteDownloads(): Long
+  /**
+   * 从本地缓存查询条目（不发起网络请求）。
+   *
+   * Looks up a cached entry locally without network access.
+   *
+   * 参数 / Parameters:
+   * - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+   * - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+   *
+   * 返回 / Returns:
+   * 匹配的缓存条目或 `null` / Matching [WireCacheEntry] or `null`.
+   */
   suspend fun getFileFromCache(keyOrUrl: String, ignoreExpired: Boolean): WireCacheEntry?
+  /**
+   * 读取已缓存文件的原始字节。
+   *
+   * Reads raw bytes of a cached file.
+   *
+   * 参数 / Parameters:
+   * - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+   * - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+   *
+   * 返回 / Returns:
+   * 字节数组或 `null` / Raw bytes or `null`.
+   */
   suspend fun readCacheBytes(keyOrUrl: String, ignoreExpired: Boolean): ByteArray?
+  /**
+   * 判断指定键是否存在有效缓存。
+   *
+   * Checks if a valid cached entry exists for [keyOrUrl].
+   *
+   * 参数 / Parameters:
+   * - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+   * - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+   *
+   * 返回 / Returns:
+   * 存在返回 `true`，否则返回 `false` / `true` if present; otherwise `false`.
+   */
   suspend fun containsKey(keyOrUrl: String, ignoreExpired: Boolean): Boolean
+  /**
+   * 将内存字节写入缓存。
+   *
+   * Stores in-memory bytes into the cache.
+   *
+   * 参数 / Parameters:
+   * - [key]: 缓存键 / Cache key.
+   * - [bytes]: 字节内容 / Byte payload.
+   * - [url]: 可选源 URL / Optional source URL.
+   * - [fileExtension]: 可选扩展名 / Optional file extension.
+   * - [mimeType]: 可选 MIME 类型 / Optional MIME type.
+   * - [tag]: 可选标签 / Optional category tag.
+   * - [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+   * - [pinned]: 是否置顶 / Whether pinned.
+   *
+   * 返回 / Returns:
+   * 写入后的缓存条目 / Newly stored [WireCacheEntry].
+   */
   suspend fun putBytes(key: String, bytes: ByteArray, url: String?, fileExtension: String?, mimeType: String?, tag: String?, ttlSeconds: Long?, pinned: Boolean): WireCacheEntry
+  /**
+   * 将本地文件复制到缓存。
+   *
+   * Copies a local file into the cache.
+   *
+   * 参数 / Parameters:
+   * - [key]: 缓存键 / Cache key.
+   * - [sourceFilePath]: 本地源文件路径 / Source file path.
+   * - [url]: 可选源 URL / Optional source URL.
+   * - [fileExtension]: 可选扩展名 / Optional file extension.
+   * - [mimeType]: 可选 MIME 类型 / Optional MIME type.
+   * - [tag]: 可选标签 / Optional category tag.
+   * - [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+   * - [pinned]: 是否置顶 / Whether pinned.
+   *
+   * 返回 / Returns:
+   * 导入后的缓存条目 / Stored [WireCacheEntry].
+   */
   suspend fun putFile(key: String, sourceFilePath: String, url: String?, fileExtension: String?, mimeType: String?, tag: String?, ttlSeconds: Long?, pinned: Boolean): WireCacheEntry
+  /**
+   * 设置或清除条目置顶标志。
+   *
+   * Sets or clears the pinned flag on a cached entry.
+   *
+   * 参数 / Parameters:
+   * - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+   * - [pinned]: 目标置顶状态 / Desired pinned state.
+   *
+   * 返回 / Returns:
+   * 更新成功返回 `true` / `true` if updated.
+   */
   suspend fun setPinned(keyOrUrl: String, pinned: Boolean): Boolean
+  /**
+   * 删除单个缓存文件及其元数据。
+   *
+   * Removes a single cached file and its metadata.
+   *
+   * 参数 / Parameters:
+   * - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+   *
+   * 返回 / Returns:
+   * 删除成功返回 `true` / `true` if removed.
+   */
   suspend fun removeFile(keyOrUrl: String): Boolean
+  /**
+   * 删除指定标签下的所有缓存条目。
+   *
+   * Removes all cached entries with the given [tag].
+   *
+   * 参数 / Parameters:
+   * - [tag]: 分组标签 / Category tag.
+   *
+   * 返回 / Returns:
+   * 删除的条目数量 / Number of removed entries.
+   */
   suspend fun removeByTag(tag: String): Long
+  /**
+   * 清理所有已过期缓存条目与过期未完成断点。
+   *
+   * Purges all expired cache entries and expired incomplete checkpoints.
+   *
+   * 返回 / Returns:
+   * 清理的缓存条目数量 / Number of removed cache entries.
+   */
   suspend fun removeExpired(): Long
+  /**
+   * 裁剪缓存至不超过 [maxBytes]。
+   *
+   * Trims the cache to at most [maxBytes].
+   *
+   * 参数 / Parameters:
+   * - [maxBytes]: 目标最大字节数 / Target maximum byte count.
+   *
+   * 返回 / Returns:
+   * 被淘汰的条目数 / Number of evicted entries.
+   */
   suspend fun trimToSize(maxBytes: Long): Long
+  /**
+   * 清空缓存条目。
+   *
+   * Clears cached entries.
+   *
+   * 参数 / Parameters:
+   * - [includePinned]: 是否同时清理置顶条目 / Whether to include pinned entries.
+   *
+   * 返回 / Returns:
+   * 被清理的条目数 / Number of cleared entries.
+   */
   suspend fun clearAll(includePinned: Boolean): Long
+  /**
+   * 列出缓存索引中的条目。
+   *
+   * Lists tracked cache entries.
+   *
+   * 参数 / Parameters:
+   * - [tag]: 可选标签过滤 / Optional tag filter.
+   * - [includeExpired]: 是否包含过期条目 / Whether to include expired entries.
+   *
+   * 返回 / Returns:
+   * 匹配的条目列表 / List of matching [WireCacheEntry] records.
+   */
   suspend fun listEntries(tag: String?, includeExpired: Boolean): List<WireCacheEntry>
+  /**
+   * 获取缓存统计信息。
+   *
+   * Retrieves live cache statistics.
+   *
+   * 返回 / Returns:
+   * 统计信息消息 / [WireCacheStats] snapshot.
+   */
   suspend fun getStats(): WireCacheStats
+  /**
+   * 获取宿主平台缓存能力。
+   *
+   * Retrieves host platform capabilities.
+   *
+   * 返回 / Returns:
+   * 平台能力消息 / [WireCachePlatformCapabilities] snapshot.
+   */
   fun getCapabilities(): WireCachePlatformCapabilities
 }
 @Keep
@@ -1167,10 +1773,40 @@ class CacheHostApiRegistrar private constructor(private val engineKey: Long) {
       }
     }
   }
-  fun cancelDownload(keyOrUrl: String): Boolean {
+  fun cancelDownload(keyOrUrl: String, deletePartial: Boolean): Boolean {
     val pigeonVar_api = this.api ?: throw FlutterError("unregistered-instance", "CacheHostApi has not been registered.")
     try {
-      return pigeonVar_api.cancelDownload(keyOrUrl)
+      return pigeonVar_api.cancelDownload(keyOrUrl, deletePartial)
+    } catch (e: FlutterError) {
+      throw FlutterError(e.code, e.message, CacheMessagesPigeonInteropCodec.encodeOrNull(e.details)).apply {
+        stackTrace = e.stackTrace
+      }
+    }
+  }
+  fun pauseDownload(keyOrUrl: String): Boolean {
+    val pigeonVar_api = this.api ?: throw FlutterError("unregistered-instance", "CacheHostApi has not been registered.")
+    try {
+      return pigeonVar_api.pauseDownload(keyOrUrl)
+    } catch (e: FlutterError) {
+      throw FlutterError(e.code, e.message, CacheMessagesPigeonInteropCodec.encodeOrNull(e.details)).apply {
+        stackTrace = e.stackTrace
+      }
+    }
+  }
+  suspend fun listIncompleteDownloads(): ByteArray? {
+    val pigeonVar_api = this.api ?: throw FlutterError("unregistered-instance", "CacheHostApi has not been registered.")
+    try {
+      return CacheMessagesPigeonInteropCodec.encodeOrNull(pigeonVar_api.listIncompleteDownloads())
+    } catch (e: FlutterError) {
+      throw FlutterError(e.code, e.message, CacheMessagesPigeonInteropCodec.encodeOrNull(e.details)).apply {
+        stackTrace = e.stackTrace
+      }
+    }
+  }
+  suspend fun clearIncompleteDownloads(): Long {
+    val pigeonVar_api = this.api ?: throw FlutterError("unregistered-instance", "CacheHostApi has not been registered.")
+    try {
+      return pigeonVar_api.clearIncompleteDownloads()
     } catch (e: FlutterError) {
       throw FlutterError(e.code, e.message, CacheMessagesPigeonInteropCodec.encodeOrNull(e.details)).apply {
         stackTrace = e.stackTrace
@@ -1318,7 +1954,13 @@ class CacheHostApiRegistrar private constructor(private val engineKey: Long) {
     }
   }
 }
-/** Generated class from Pigeon that represents Flutter messages that can be called from Kotlin. */
+/**
+ * 原生端向 Dart 端推送实时进度的 Pigeon FlutterApi 接口。
+ *
+ * Pigeon FlutterApi invoked by native hosts to emit real-time progress events to Dart.
+ *
+ * Generated class from Pigeon that represents Flutter messages that can be called from Kotlin.
+ */
 /** A registered [CacheProgressFlutterApi] and the keys of the engine it belongs to. */
 class CacheProgressFlutterApiRegistration(val api: CacheProgressFlutterApi, val engineId: Long, val affinityKey: Long)
 
@@ -1411,6 +2053,14 @@ class CacheProgressFlutterApiRegistrar() {
   }
 }
 interface CacheProgressFlutterApi {
+  /**
+   * 推送一条实时下载进度或生命周期事件。
+   *
+   * Emits a real-time download progress or lifecycle event.
+   *
+   * 参数 / Parameters:
+   * - [event]: 进度事件消息 / Wire progress event payload.
+   */
   suspend fun onProgress(event: WireCacheProgressEvent)
 }
 

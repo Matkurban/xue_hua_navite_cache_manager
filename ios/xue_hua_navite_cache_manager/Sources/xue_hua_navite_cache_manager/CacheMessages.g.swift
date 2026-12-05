@@ -390,48 +390,112 @@ fileprivate enum PigeonEngineKeys {
   #endif
 }
 
+/// 传输层校验和算法枚举。
+///
+/// Wire enum for file integrity checksum algorithms.
 @objc enum WireCacheChecksumAlgorithm: Int, CaseIterable {
+  /// 不执行校验和验证 / No checksum verification.
   case none = 0
+  /// MD5 摘要校验 / 128-bit MD5 digest verification.
   case md5 = 1
+  /// SHA-256 摘要校验 / 256-bit SHA-256 digest verification.
   case sha256 = 2
 }
 
+/// 传输层缓存淘汰策略枚举。
+///
+/// Wire enum for disk cache eviction policies.
 @objc enum WireCacheEvictionPolicy: Int, CaseIterable {
+  /// 最近最少使用 / Least Recently Used.
   case lru = 0
+  /// 最少使用频率 / Least Frequently Used.
   case lfu = 1
+  /// 先进先出 / First In, First Out.
   case fifo = 2
+  /// 仅清理过期条目 / Evict expired entries only.
   case ttlOnly = 3
 }
 
+/// 传输层缓存拉取结果来源枚举。
+///
+/// Wire enum describing the origin of a resolved cache fetch result.
 @objc enum WireCacheResultSource: Int, CaseIterable {
+  /// 本地缓存直接命中 / Direct local cache hit.
   case cacheHit = 0
+  /// HTTP 304 条件重校验命中 / Revalidated via HTTP 304 Not Modified.
   case revalidated = 1
+  /// 全新网络下载 / Fresh network download.
   case networkDownload = 2
+  /// 网络失败后回退过期缓存 / Fallback to stale cache after network error.
   case staleCacheFallback = 3
 }
 
+/// 传输层下载进度事件状态枚举。
+///
+/// Wire enum describing the lifecycle state of a download progress event.
 @objc enum WireCacheTransferState: Int, CaseIterable {
+  /// 已启动 / Download started.
   case started = 0
+  /// 传输进行中 / Download in progress.
   case inProgress = 1
+  /// 缓存命中或 304 重校验完成 / Cache hit or 304 revalidated.
   case cacheHit = 2
+  /// 下载并提交完成 / Download completed and committed.
   case completed = 3
-  case canceled = 4
-  case failed = 5
+  /// 已暂停并保留断点 / Download paused with checkpoint preserved.
+  case paused = 4
+  /// 已取消 / Download canceled.
+  case canceled = 5
+  /// 下载或校验失败 / Download or checksum verification failed.
+  case failed = 6
 }
 
+/// 传输层全局缓存配置消息。
+///
+/// Wire message carrying global cache manager configuration.
+///
 /// Generated class from Pigeon that represents data sent in messages.
 struct WireCacheManagerConfig: Hashable, CustomStringConvertible {
+  /// 最大磁盘缓存字节数 / Maximum disk cache bytes.
   var maxDiskCacheBytes: Int64
+  /// 最大缓存条目数 / Maximum cached entries.
   var maxEntries: Int64
+  /// 默认 TTL（秒）/ Default TTL in seconds.
   var defaultTtlSeconds: Int64
+  /// 淘汰策略 / Eviction policy.
   var evictionPolicy: WireCacheEvictionPolicy
+  /// 缓存子目录名 / Cache subdirectory name.
   var cacheSubdirectory: String
+  /// 最大并发文件下载数 / Maximum concurrent file downloads.
   var maxConcurrentDownloads: Int64
+  /// 连接超时（毫秒）/ Connect timeout in ms.
   var connectTimeoutMs: Int64
+  /// 读取超时（毫秒）/ Read timeout in ms.
   var readTimeoutMs: Int64
+  /// 默认请求头 / Default HTTP headers.
   var defaultHeaders: [String: String]
+  /// 是否遵循 HTTP 缓存头 / Whether to respect HTTP cache headers.
   var respectHttpCacheHeaders: Bool
+  /// 写入后是否自动裁剪 / Whether to auto-trim on write.
   var autoTrimOnWrite: Bool
+  /// 是否默认启用多线程分片下载 / Whether to enable chunked download by default.
+  var enableChunkedDownload: Bool
+  /// 单文件分片并发线程数 / Concurrent threads per chunked download.
+  var chunkDownloadThreads: Int64
+  /// 启用分片下载的最小文件体积阈值（字节）/ Minimum file size threshold for chunked download.
+  var minChunkedDownloadBytes: Int64
+  /// 单个分片的目标大小（字节）/ Target size per chunk in bytes.
+  var chunkSizeBytes: Int64
+  /// 是否启用磁盘断点续传 / Whether to enable disk-backed resumable downloads.
+  var enableResumableDownload: Bool
+  /// 单分片最大重试次数 / Max retries per chunk.
+  var maxChunkRetries: Int64
+  /// 分片重试基础延迟（毫秒）/ Base chunk retry delay in ms.
+  var chunkRetryDelayMs: Int64
+  /// 未完成断点临时文件保留时长（秒）/ Retention TTL in seconds for incomplete checkpoints.
+  var incompleteDownloadTtlSeconds: Int64
+  /// 全局同时活跃下载/分片 HTTP 连接总数上限 / Global limit on active download/chunk HTTP connections.
+  var maxTotalDownloadConnections: Int64
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -447,6 +511,15 @@ struct WireCacheManagerConfig: Hashable, CustomStringConvertible {
     let defaultHeaders = pigeonVar_list[8] as! [String: String]
     let respectHttpCacheHeaders = pigeonVar_list[9] as! Bool
     let autoTrimOnWrite = pigeonVar_list[10] as! Bool
+    let enableChunkedDownload = pigeonVar_list[11] as! Bool
+    let chunkDownloadThreads = pigeonVar_list[12] as! Int64
+    let minChunkedDownloadBytes = pigeonVar_list[13] as! Int64
+    let chunkSizeBytes = pigeonVar_list[14] as! Int64
+    let enableResumableDownload = pigeonVar_list[15] as! Bool
+    let maxChunkRetries = pigeonVar_list[16] as! Int64
+    let chunkRetryDelayMs = pigeonVar_list[17] as! Int64
+    let incompleteDownloadTtlSeconds = pigeonVar_list[18] as! Int64
+    let maxTotalDownloadConnections = pigeonVar_list[19] as! Int64
 
     return WireCacheManagerConfig(
       maxDiskCacheBytes: maxDiskCacheBytes,
@@ -459,7 +532,16 @@ struct WireCacheManagerConfig: Hashable, CustomStringConvertible {
       readTimeoutMs: readTimeoutMs,
       defaultHeaders: defaultHeaders,
       respectHttpCacheHeaders: respectHttpCacheHeaders,
-      autoTrimOnWrite: autoTrimOnWrite
+      autoTrimOnWrite: autoTrimOnWrite,
+      enableChunkedDownload: enableChunkedDownload,
+      chunkDownloadThreads: chunkDownloadThreads,
+      minChunkedDownloadBytes: minChunkedDownloadBytes,
+      chunkSizeBytes: chunkSizeBytes,
+      enableResumableDownload: enableResumableDownload,
+      maxChunkRetries: maxChunkRetries,
+      chunkRetryDelayMs: chunkRetryDelayMs,
+      incompleteDownloadTtlSeconds: incompleteDownloadTtlSeconds,
+      maxTotalDownloadConnections: maxTotalDownloadConnections
     )
   }
   func toList() -> [Any?] {
@@ -475,13 +557,22 @@ struct WireCacheManagerConfig: Hashable, CustomStringConvertible {
       defaultHeaders,
       respectHttpCacheHeaders,
       autoTrimOnWrite,
+      enableChunkedDownload,
+      chunkDownloadThreads,
+      minChunkedDownloadBytes,
+      chunkSizeBytes,
+      enableResumableDownload,
+      maxChunkRetries,
+      chunkRetryDelayMs,
+      incompleteDownloadTtlSeconds,
+      maxTotalDownloadConnections,
     ]
   }
   static func == (lhs: WireCacheManagerConfig, rhs: WireCacheManagerConfig) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return CacheMessagesPigeonInternal.deepEquals(lhs.maxDiskCacheBytes, rhs.maxDiskCacheBytes) && CacheMessagesPigeonInternal.deepEquals(lhs.maxEntries, rhs.maxEntries) && CacheMessagesPigeonInternal.deepEquals(lhs.defaultTtlSeconds, rhs.defaultTtlSeconds) && CacheMessagesPigeonInternal.deepEquals(lhs.evictionPolicy, rhs.evictionPolicy) && CacheMessagesPigeonInternal.deepEquals(lhs.cacheSubdirectory, rhs.cacheSubdirectory) && CacheMessagesPigeonInternal.deepEquals(lhs.maxConcurrentDownloads, rhs.maxConcurrentDownloads) && CacheMessagesPigeonInternal.deepEquals(lhs.connectTimeoutMs, rhs.connectTimeoutMs) && CacheMessagesPigeonInternal.deepEquals(lhs.readTimeoutMs, rhs.readTimeoutMs) && CacheMessagesPigeonInternal.deepEquals(lhs.defaultHeaders, rhs.defaultHeaders) && CacheMessagesPigeonInternal.deepEquals(lhs.respectHttpCacheHeaders, rhs.respectHttpCacheHeaders) && CacheMessagesPigeonInternal.deepEquals(lhs.autoTrimOnWrite, rhs.autoTrimOnWrite)
+    return CacheMessagesPigeonInternal.deepEquals(lhs.maxDiskCacheBytes, rhs.maxDiskCacheBytes) && CacheMessagesPigeonInternal.deepEquals(lhs.maxEntries, rhs.maxEntries) && CacheMessagesPigeonInternal.deepEquals(lhs.defaultTtlSeconds, rhs.defaultTtlSeconds) && CacheMessagesPigeonInternal.deepEquals(lhs.evictionPolicy, rhs.evictionPolicy) && CacheMessagesPigeonInternal.deepEquals(lhs.cacheSubdirectory, rhs.cacheSubdirectory) && CacheMessagesPigeonInternal.deepEquals(lhs.maxConcurrentDownloads, rhs.maxConcurrentDownloads) && CacheMessagesPigeonInternal.deepEquals(lhs.connectTimeoutMs, rhs.connectTimeoutMs) && CacheMessagesPigeonInternal.deepEquals(lhs.readTimeoutMs, rhs.readTimeoutMs) && CacheMessagesPigeonInternal.deepEquals(lhs.defaultHeaders, rhs.defaultHeaders) && CacheMessagesPigeonInternal.deepEquals(lhs.respectHttpCacheHeaders, rhs.respectHttpCacheHeaders) && CacheMessagesPigeonInternal.deepEquals(lhs.autoTrimOnWrite, rhs.autoTrimOnWrite) && CacheMessagesPigeonInternal.deepEquals(lhs.enableChunkedDownload, rhs.enableChunkedDownload) && CacheMessagesPigeonInternal.deepEquals(lhs.chunkDownloadThreads, rhs.chunkDownloadThreads) && CacheMessagesPigeonInternal.deepEquals(lhs.minChunkedDownloadBytes, rhs.minChunkedDownloadBytes) && CacheMessagesPigeonInternal.deepEquals(lhs.chunkSizeBytes, rhs.chunkSizeBytes) && CacheMessagesPigeonInternal.deepEquals(lhs.enableResumableDownload, rhs.enableResumableDownload) && CacheMessagesPigeonInternal.deepEquals(lhs.maxChunkRetries, rhs.maxChunkRetries) && CacheMessagesPigeonInternal.deepEquals(lhs.chunkRetryDelayMs, rhs.chunkRetryDelayMs) && CacheMessagesPigeonInternal.deepEquals(lhs.incompleteDownloadTtlSeconds, rhs.incompleteDownloadTtlSeconds) && CacheMessagesPigeonInternal.deepEquals(lhs.maxTotalDownloadConnections, rhs.maxTotalDownloadConnections)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -497,13 +588,26 @@ struct WireCacheManagerConfig: Hashable, CustomStringConvertible {
     CacheMessagesPigeonInternal.deepHash(value: defaultHeaders, hasher: &hasher)
     CacheMessagesPigeonInternal.deepHash(value: respectHttpCacheHeaders, hasher: &hasher)
     CacheMessagesPigeonInternal.deepHash(value: autoTrimOnWrite, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: enableChunkedDownload, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: chunkDownloadThreads, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: minChunkedDownloadBytes, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: chunkSizeBytes, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: enableResumableDownload, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: maxChunkRetries, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: chunkRetryDelayMs, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: incompleteDownloadTtlSeconds, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: maxTotalDownloadConnections, hasher: &hasher)
   }
 
   public var description: String {
-    return "WireCacheManagerConfig(maxDiskCacheBytes: \(String(describing: maxDiskCacheBytes)), maxEntries: \(String(describing: maxEntries)), defaultTtlSeconds: \(String(describing: defaultTtlSeconds)), evictionPolicy: \(String(describing: evictionPolicy)), cacheSubdirectory: \(String(describing: cacheSubdirectory)), maxConcurrentDownloads: \(String(describing: maxConcurrentDownloads)), connectTimeoutMs: \(String(describing: connectTimeoutMs)), readTimeoutMs: \(String(describing: readTimeoutMs)), defaultHeaders: \(String(describing: defaultHeaders)), respectHttpCacheHeaders: \(String(describing: respectHttpCacheHeaders)), autoTrimOnWrite: \(String(describing: autoTrimOnWrite)))"
+    return "WireCacheManagerConfig(maxDiskCacheBytes: \(String(describing: maxDiskCacheBytes)), maxEntries: \(String(describing: maxEntries)), defaultTtlSeconds: \(String(describing: defaultTtlSeconds)), evictionPolicy: \(String(describing: evictionPolicy)), cacheSubdirectory: \(String(describing: cacheSubdirectory)), maxConcurrentDownloads: \(String(describing: maxConcurrentDownloads)), connectTimeoutMs: \(String(describing: connectTimeoutMs)), readTimeoutMs: \(String(describing: readTimeoutMs)), defaultHeaders: \(String(describing: defaultHeaders)), respectHttpCacheHeaders: \(String(describing: respectHttpCacheHeaders)), autoTrimOnWrite: \(String(describing: autoTrimOnWrite)), enableChunkedDownload: \(String(describing: enableChunkedDownload)), chunkDownloadThreads: \(String(describing: chunkDownloadThreads)), minChunkedDownloadBytes: \(String(describing: minChunkedDownloadBytes)), chunkSizeBytes: \(String(describing: chunkSizeBytes)), enableResumableDownload: \(String(describing: enableResumableDownload)), maxChunkRetries: \(String(describing: maxChunkRetries)), chunkRetryDelayMs: \(String(describing: chunkRetryDelayMs)), incompleteDownloadTtlSeconds: \(String(describing: incompleteDownloadTtlSeconds)), maxTotalDownloadConnections: \(String(describing: maxTotalDownloadConnections)))"
   }
 }
 
+/// 传输层全局缓存配置消息。
+///
+/// Wire message carrying global cache manager configuration.
+///
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 @objc class WireCacheManagerConfigBridge: NSObject {
   @objc init(
@@ -517,7 +621,16 @@ struct WireCacheManagerConfig: Hashable, CustomStringConvertible {
     readTimeoutMs: Int64,
     defaultHeaders: [NSObject: NSObject],
     respectHttpCacheHeaders: Bool,
-    autoTrimOnWrite: Bool
+    autoTrimOnWrite: Bool,
+    enableChunkedDownload: Bool,
+    chunkDownloadThreads: Int64,
+    minChunkedDownloadBytes: Int64,
+    chunkSizeBytes: Int64,
+    enableResumableDownload: Bool,
+    maxChunkRetries: Int64,
+    chunkRetryDelayMs: Int64,
+    incompleteDownloadTtlSeconds: Int64,
+    maxTotalDownloadConnections: Int64
   ) {
     self.maxDiskCacheBytes = maxDiskCacheBytes
     self.maxEntries = maxEntries
@@ -530,18 +643,56 @@ struct WireCacheManagerConfig: Hashable, CustomStringConvertible {
     self.defaultHeaders = defaultHeaders
     self.respectHttpCacheHeaders = respectHttpCacheHeaders
     self.autoTrimOnWrite = autoTrimOnWrite
+    self.enableChunkedDownload = enableChunkedDownload
+    self.chunkDownloadThreads = chunkDownloadThreads
+    self.minChunkedDownloadBytes = minChunkedDownloadBytes
+    self.chunkSizeBytes = chunkSizeBytes
+    self.enableResumableDownload = enableResumableDownload
+    self.maxChunkRetries = maxChunkRetries
+    self.chunkRetryDelayMs = chunkRetryDelayMs
+    self.incompleteDownloadTtlSeconds = incompleteDownloadTtlSeconds
+    self.maxTotalDownloadConnections = maxTotalDownloadConnections
   }
+  /// 最大磁盘缓存字节数 / Maximum disk cache bytes.
   @objc var maxDiskCacheBytes: Int64
+  /// 最大缓存条目数 / Maximum cached entries.
   @objc var maxEntries: Int64
+  /// 默认 TTL（秒）/ Default TTL in seconds.
   @objc var defaultTtlSeconds: Int64
+  /// 淘汰策略 / Eviction policy.
   @objc var evictionPolicy: WireCacheEvictionPolicy
+  /// 缓存子目录名 / Cache subdirectory name.
   @objc var cacheSubdirectory: NSString
+  /// 最大并发文件下载数 / Maximum concurrent file downloads.
   @objc var maxConcurrentDownloads: Int64
+  /// 连接超时（毫秒）/ Connect timeout in ms.
   @objc var connectTimeoutMs: Int64
+  /// 读取超时（毫秒）/ Read timeout in ms.
   @objc var readTimeoutMs: Int64
+  /// 默认请求头 / Default HTTP headers.
   @objc var defaultHeaders: [NSObject: NSObject]
+  /// 是否遵循 HTTP 缓存头 / Whether to respect HTTP cache headers.
   @objc var respectHttpCacheHeaders: Bool
+  /// 写入后是否自动裁剪 / Whether to auto-trim on write.
   @objc var autoTrimOnWrite: Bool
+  /// 是否默认启用多线程分片下载 / Whether to enable chunked download by default.
+  @objc var enableChunkedDownload: Bool
+  /// 单文件分片并发线程数 / Concurrent threads per chunked download.
+  @objc var chunkDownloadThreads: Int64
+  /// 启用分片下载的最小文件体积阈值（字节）/ Minimum file size threshold for chunked download.
+  @objc var minChunkedDownloadBytes: Int64
+  /// 单个分片的目标大小（字节）/ Target size per chunk in bytes.
+  @objc var chunkSizeBytes: Int64
+  /// 是否启用磁盘断点续传 / Whether to enable disk-backed resumable downloads.
+  @objc var enableResumableDownload: Bool
+  /// 单分片最大重试次数 / Max retries per chunk.
+  @objc var maxChunkRetries: Int64
+  /// 分片重试基础延迟（毫秒）/ Base chunk retry delay in ms.
+  @objc var chunkRetryDelayMs: Int64
+  /// 未完成断点临时文件保留时长（秒）/ Retention TTL in seconds for incomplete checkpoints.
+  @objc var incompleteDownloadTtlSeconds: Int64
+  /// 全局同时活跃下载/分片 HTTP 连接总数上限 / Global limit on active download/chunk HTTP connections.
+  @objc var maxTotalDownloadConnections: Int64
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
   static func fromSwift(_ pigeonVar_Class: WireCacheManagerConfig?) -> WireCacheManagerConfigBridge? {
@@ -560,6 +711,15 @@ struct WireCacheManagerConfig: Hashable, CustomStringConvertible {
       defaultHeaders: _PigeonFfiCodec.writeValue(value: pigeonVar_Class!.defaultHeaders) as! [NSObject: NSObject],
       respectHttpCacheHeaders: pigeonVar_Class!.respectHttpCacheHeaders,
       autoTrimOnWrite: pigeonVar_Class!.autoTrimOnWrite,
+      enableChunkedDownload: pigeonVar_Class!.enableChunkedDownload,
+      chunkDownloadThreads: pigeonVar_Class!.chunkDownloadThreads,
+      minChunkedDownloadBytes: pigeonVar_Class!.minChunkedDownloadBytes,
+      chunkSizeBytes: pigeonVar_Class!.chunkSizeBytes,
+      enableResumableDownload: pigeonVar_Class!.enableResumableDownload,
+      maxChunkRetries: pigeonVar_Class!.maxChunkRetries,
+      chunkRetryDelayMs: pigeonVar_Class!.chunkRetryDelayMs,
+      incompleteDownloadTtlSeconds: pigeonVar_Class!.incompleteDownloadTtlSeconds,
+      maxTotalDownloadConnections: pigeonVar_Class!.maxTotalDownloadConnections,
     )
   }
   func toSwift() -> WireCacheManagerConfig {
@@ -575,23 +735,55 @@ struct WireCacheManagerConfig: Hashable, CustomStringConvertible {
       defaultHeaders: _PigeonFfiCodec.readValue(value: defaultHeaders as NSObject, type: "String", type2: "String") as! [String: String],
       respectHttpCacheHeaders: respectHttpCacheHeaders,
       autoTrimOnWrite: autoTrimOnWrite,
+      enableChunkedDownload: enableChunkedDownload,
+      chunkDownloadThreads: chunkDownloadThreads,
+      minChunkedDownloadBytes: minChunkedDownloadBytes,
+      chunkSizeBytes: chunkSizeBytes,
+      enableResumableDownload: enableResumableDownload,
+      maxChunkRetries: maxChunkRetries,
+      chunkRetryDelayMs: chunkRetryDelayMs,
+      incompleteDownloadTtlSeconds: incompleteDownloadTtlSeconds,
+      maxTotalDownloadConnections: maxTotalDownloadConnections,
     )
   }
 }
 
+/// 传输层单次下载请求消息。
+///
+/// Wire message representing a single file download request.
+///
 /// Generated class from Pigeon that represents data sent in messages.
 struct WireCacheRequest: Hashable, CustomStringConvertible {
+  /// 远程下载 URL / Remote download URL.
   var url: String
+  /// 可选自定义缓存键 / Optional custom cache key.
   var customKey: String? = nil
+  /// 可选分组标签 / Optional category tag.
   var tag: String? = nil
+  /// 可选文件扩展名 / Optional file extension.
   var fileExtension: String? = nil
+  /// 请求级 HTTP 头 / Request-specific HTTP headers.
   var headers: [String: String]
+  /// 可选 TTL（秒）/ Optional TTL in seconds.
   var ttlSeconds: Int64? = nil
+  /// 是否强制刷新 / Whether to force refresh.
   var forceRefresh: Bool
+  /// 失败时是否回退过期缓存 / Whether to fall back to stale cache on error.
   var fallbackToCacheOnError: Bool
+  /// 是否置顶 / Whether to pin the entry.
   var pinned: Bool
+  /// 校验和算法 / Checksum algorithm.
   var checksumAlgorithm: WireCacheChecksumAlgorithm
+  /// 期望校验摘要 / Expected checksum digest.
   var expectedChecksum: String? = nil
+  /// 可选单请求级分片下载开关 / Optional per-request chunked download override.
+  var enableChunkedDownload: Bool? = nil
+  /// 可选单请求级分片并发线程数 / Optional per-request chunk download thread count.
+  var chunkDownloadThreads: Int64? = nil
+  /// 可选单请求级分片大小（字节）/ Optional per-request target chunk size in bytes.
+  var chunkSizeBytes: Int64? = nil
+  /// 可选单请求级断点续传开关 / Optional per-request resumable download override.
+  var enableResumableDownload: Bool? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -607,6 +799,10 @@ struct WireCacheRequest: Hashable, CustomStringConvertible {
     let pinned = pigeonVar_list[8] as! Bool
     let checksumAlgorithm = pigeonVar_list[9] as! WireCacheChecksumAlgorithm
     let expectedChecksum: String? = nilOrValue(pigeonVar_list[10])
+    let enableChunkedDownload: Bool? = nilOrValue(pigeonVar_list[11])
+    let chunkDownloadThreads: Int64? = nilOrValue(pigeonVar_list[12])
+    let chunkSizeBytes: Int64? = nilOrValue(pigeonVar_list[13])
+    let enableResumableDownload: Bool? = nilOrValue(pigeonVar_list[14])
 
     return WireCacheRequest(
       url: url,
@@ -619,7 +815,11 @@ struct WireCacheRequest: Hashable, CustomStringConvertible {
       fallbackToCacheOnError: fallbackToCacheOnError,
       pinned: pinned,
       checksumAlgorithm: checksumAlgorithm,
-      expectedChecksum: expectedChecksum
+      expectedChecksum: expectedChecksum,
+      enableChunkedDownload: enableChunkedDownload,
+      chunkDownloadThreads: chunkDownloadThreads,
+      chunkSizeBytes: chunkSizeBytes,
+      enableResumableDownload: enableResumableDownload
     )
   }
   func toList() -> [Any?] {
@@ -635,13 +835,17 @@ struct WireCacheRequest: Hashable, CustomStringConvertible {
       pinned,
       checksumAlgorithm,
       expectedChecksum,
+      enableChunkedDownload,
+      chunkDownloadThreads,
+      chunkSizeBytes,
+      enableResumableDownload,
     ]
   }
   static func == (lhs: WireCacheRequest, rhs: WireCacheRequest) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return CacheMessagesPigeonInternal.deepEquals(lhs.url, rhs.url) && CacheMessagesPigeonInternal.deepEquals(lhs.customKey, rhs.customKey) && CacheMessagesPigeonInternal.deepEquals(lhs.tag, rhs.tag) && CacheMessagesPigeonInternal.deepEquals(lhs.fileExtension, rhs.fileExtension) && CacheMessagesPigeonInternal.deepEquals(lhs.headers, rhs.headers) && CacheMessagesPigeonInternal.deepEquals(lhs.ttlSeconds, rhs.ttlSeconds) && CacheMessagesPigeonInternal.deepEquals(lhs.forceRefresh, rhs.forceRefresh) && CacheMessagesPigeonInternal.deepEquals(lhs.fallbackToCacheOnError, rhs.fallbackToCacheOnError) && CacheMessagesPigeonInternal.deepEquals(lhs.pinned, rhs.pinned) && CacheMessagesPigeonInternal.deepEquals(lhs.checksumAlgorithm, rhs.checksumAlgorithm) && CacheMessagesPigeonInternal.deepEquals(lhs.expectedChecksum, rhs.expectedChecksum)
+    return CacheMessagesPigeonInternal.deepEquals(lhs.url, rhs.url) && CacheMessagesPigeonInternal.deepEquals(lhs.customKey, rhs.customKey) && CacheMessagesPigeonInternal.deepEquals(lhs.tag, rhs.tag) && CacheMessagesPigeonInternal.deepEquals(lhs.fileExtension, rhs.fileExtension) && CacheMessagesPigeonInternal.deepEquals(lhs.headers, rhs.headers) && CacheMessagesPigeonInternal.deepEquals(lhs.ttlSeconds, rhs.ttlSeconds) && CacheMessagesPigeonInternal.deepEquals(lhs.forceRefresh, rhs.forceRefresh) && CacheMessagesPigeonInternal.deepEquals(lhs.fallbackToCacheOnError, rhs.fallbackToCacheOnError) && CacheMessagesPigeonInternal.deepEquals(lhs.pinned, rhs.pinned) && CacheMessagesPigeonInternal.deepEquals(lhs.checksumAlgorithm, rhs.checksumAlgorithm) && CacheMessagesPigeonInternal.deepEquals(lhs.expectedChecksum, rhs.expectedChecksum) && CacheMessagesPigeonInternal.deepEquals(lhs.enableChunkedDownload, rhs.enableChunkedDownload) && CacheMessagesPigeonInternal.deepEquals(lhs.chunkDownloadThreads, rhs.chunkDownloadThreads) && CacheMessagesPigeonInternal.deepEquals(lhs.chunkSizeBytes, rhs.chunkSizeBytes) && CacheMessagesPigeonInternal.deepEquals(lhs.enableResumableDownload, rhs.enableResumableDownload)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -657,13 +861,21 @@ struct WireCacheRequest: Hashable, CustomStringConvertible {
     CacheMessagesPigeonInternal.deepHash(value: pinned, hasher: &hasher)
     CacheMessagesPigeonInternal.deepHash(value: checksumAlgorithm, hasher: &hasher)
     CacheMessagesPigeonInternal.deepHash(value: expectedChecksum, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: enableChunkedDownload, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: chunkDownloadThreads, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: chunkSizeBytes, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: enableResumableDownload, hasher: &hasher)
   }
 
   public var description: String {
-    return "WireCacheRequest(url: \(String(describing: url)), customKey: \(String(describing: customKey)), tag: \(String(describing: tag)), fileExtension: \(String(describing: fileExtension)), headers: \(String(describing: headers)), ttlSeconds: \(String(describing: ttlSeconds)), forceRefresh: \(String(describing: forceRefresh)), fallbackToCacheOnError: \(String(describing: fallbackToCacheOnError)), pinned: \(String(describing: pinned)), checksumAlgorithm: \(String(describing: checksumAlgorithm)), expectedChecksum: \(String(describing: expectedChecksum)))"
+    return "WireCacheRequest(url: \(String(describing: url)), customKey: \(String(describing: customKey)), tag: \(String(describing: tag)), fileExtension: \(String(describing: fileExtension)), headers: \(String(describing: headers)), ttlSeconds: \(String(describing: ttlSeconds)), forceRefresh: \(String(describing: forceRefresh)), fallbackToCacheOnError: \(String(describing: fallbackToCacheOnError)), pinned: \(String(describing: pinned)), checksumAlgorithm: \(String(describing: checksumAlgorithm)), expectedChecksum: \(String(describing: expectedChecksum)), enableChunkedDownload: \(String(describing: enableChunkedDownload)), chunkDownloadThreads: \(String(describing: chunkDownloadThreads)), chunkSizeBytes: \(String(describing: chunkSizeBytes)), enableResumableDownload: \(String(describing: enableResumableDownload)))"
   }
 }
 
+/// 传输层单次下载请求消息。
+///
+/// Wire message representing a single file download request.
+///
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 @objc class WireCacheRequestBridge: NSObject {
   @objc init(
@@ -677,7 +889,11 @@ struct WireCacheRequest: Hashable, CustomStringConvertible {
     fallbackToCacheOnError: Bool,
     pinned: Bool,
     checksumAlgorithm: WireCacheChecksumAlgorithm,
-    expectedChecksum: NSString? = nil
+    expectedChecksum: NSString? = nil,
+    enableChunkedDownload: NSNumber? = nil,
+    chunkDownloadThreads: NSNumber? = nil,
+    chunkSizeBytes: NSNumber? = nil,
+    enableResumableDownload: NSNumber? = nil
   ) {
     self.url = url
     self.customKey = customKey
@@ -690,18 +906,41 @@ struct WireCacheRequest: Hashable, CustomStringConvertible {
     self.pinned = pinned
     self.checksumAlgorithm = checksumAlgorithm
     self.expectedChecksum = expectedChecksum
+    self.enableChunkedDownload = enableChunkedDownload
+    self.chunkDownloadThreads = chunkDownloadThreads
+    self.chunkSizeBytes = chunkSizeBytes
+    self.enableResumableDownload = enableResumableDownload
   }
+  /// 远程下载 URL / Remote download URL.
   @objc var url: NSString
+  /// 可选自定义缓存键 / Optional custom cache key.
   @objc var customKey: NSString? = nil
+  /// 可选分组标签 / Optional category tag.
   @objc var tag: NSString? = nil
+  /// 可选文件扩展名 / Optional file extension.
   @objc var fileExtension: NSString? = nil
+  /// 请求级 HTTP 头 / Request-specific HTTP headers.
   @objc var headers: [NSObject: NSObject]
+  /// 可选 TTL（秒）/ Optional TTL in seconds.
   @objc var ttlSeconds: NSNumber? = nil
+  /// 是否强制刷新 / Whether to force refresh.
   @objc var forceRefresh: Bool
+  /// 失败时是否回退过期缓存 / Whether to fall back to stale cache on error.
   @objc var fallbackToCacheOnError: Bool
+  /// 是否置顶 / Whether to pin the entry.
   @objc var pinned: Bool
+  /// 校验和算法 / Checksum algorithm.
   @objc var checksumAlgorithm: WireCacheChecksumAlgorithm
+  /// 期望校验摘要 / Expected checksum digest.
   @objc var expectedChecksum: NSString? = nil
+  /// 可选单请求级分片下载开关 / Optional per-request chunked download override.
+  @objc var enableChunkedDownload: NSNumber? = nil
+  /// 可选单请求级分片并发线程数 / Optional per-request chunk download thread count.
+  @objc var chunkDownloadThreads: NSNumber? = nil
+  /// 可选单请求级分片大小（字节）/ Optional per-request target chunk size in bytes.
+  @objc var chunkSizeBytes: NSNumber? = nil
+  /// 可选单请求级断点续传开关 / Optional per-request resumable download override.
+  @objc var enableResumableDownload: NSNumber? = nil
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
   static func fromSwift(_ pigeonVar_Class: WireCacheRequest?) -> WireCacheRequestBridge? {
@@ -720,6 +959,10 @@ struct WireCacheRequest: Hashable, CustomStringConvertible {
       pinned: pigeonVar_Class!.pinned,
       checksumAlgorithm: pigeonVar_Class!.checksumAlgorithm,
       expectedChecksum: pigeonVar_Class!.expectedChecksum as NSString?,
+      enableChunkedDownload: CacheMessagesPigeonInternal.isNullish(pigeonVar_Class!.enableChunkedDownload) ? nil : NSNumber(value: pigeonVar_Class!.enableChunkedDownload!),
+      chunkDownloadThreads: CacheMessagesPigeonInternal.isNullish(pigeonVar_Class!.chunkDownloadThreads) ? nil : NSNumber(value: pigeonVar_Class!.chunkDownloadThreads!),
+      chunkSizeBytes: CacheMessagesPigeonInternal.isNullish(pigeonVar_Class!.chunkSizeBytes) ? nil : NSNumber(value: pigeonVar_Class!.chunkSizeBytes!),
+      enableResumableDownload: CacheMessagesPigeonInternal.isNullish(pigeonVar_Class!.enableResumableDownload) ? nil : NSNumber(value: pigeonVar_Class!.enableResumableDownload!),
     )
   }
   func toSwift() -> WireCacheRequest {
@@ -735,26 +978,49 @@ struct WireCacheRequest: Hashable, CustomStringConvertible {
       pinned: pinned,
       checksumAlgorithm: checksumAlgorithm,
       expectedChecksum: expectedChecksum as String?,
+      enableChunkedDownload: CacheMessagesPigeonInternal.isNullish(enableChunkedDownload) ? nil : enableChunkedDownload!.boolValue,
+      chunkDownloadThreads: CacheMessagesPigeonInternal.isNullish(chunkDownloadThreads) ? nil : chunkDownloadThreads!.int64Value,
+      chunkSizeBytes: CacheMessagesPigeonInternal.isNullish(chunkSizeBytes) ? nil : chunkSizeBytes!.int64Value,
+      enableResumableDownload: CacheMessagesPigeonInternal.isNullish(enableResumableDownload) ? nil : enableResumableDownload!.boolValue,
     )
   }
 }
 
+/// 传输层缓存条目元数据消息。
+///
+/// Wire message representing metadata of a cached entry.
+///
 /// Generated class from Pigeon that represents data sent in messages.
 struct WireCacheEntry: Hashable, CustomStringConvertible {
+  /// 缓存键 / Cache key.
   var key: String
+  /// 原始 URL / Source URL.
   var url: String
+  /// 本地文件路径 / Local file path.
   var filePath: String
+  /// 文件字节数 / File size in bytes.
   var sizeBytes: Int64
+  /// 创建时间戳（毫秒）/ Creation timestamp in ms.
   var createdAtMs: Int64
+  /// 最近访问时间戳（毫秒）/ Last access timestamp in ms.
   var lastAccessedAtMs: Int64
+  /// 过期时间戳（毫秒）/ Expiration timestamp in ms.
   var expiresAtMs: Int64
+  /// 命中次数 / Hit count.
   var hitCount: Int64
+  /// 可选分组标签 / Optional tag.
   var tag: String? = nil
+  /// 可选 MIME 类型 / Optional MIME type.
   var mimeType: String? = nil
+  /// 可选 ETag / Optional HTTP ETag.
   var eTag: String? = nil
+  /// 可选 Last-Modified / Optional HTTP Last-Modified.
   var lastModified: String? = nil
+  /// 可选校验摘要 / Optional checksum digest.
   var checksum: String? = nil
+  /// 校验和算法 / Checksum algorithm.
   var checksumAlgorithm: WireCacheChecksumAlgorithm
+  /// 是否置顶 / Whether pinned.
   var pinned: Bool
 
 
@@ -844,6 +1110,10 @@ struct WireCacheEntry: Hashable, CustomStringConvertible {
   }
 }
 
+/// 传输层缓存条目元数据消息。
+///
+/// Wire message representing metadata of a cached entry.
+///
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 @objc class WireCacheEntryBridge: NSObject {
   @objc init(
@@ -879,20 +1149,35 @@ struct WireCacheEntry: Hashable, CustomStringConvertible {
     self.checksumAlgorithm = checksumAlgorithm
     self.pinned = pinned
   }
+  /// 缓存键 / Cache key.
   @objc var key: NSString
+  /// 原始 URL / Source URL.
   @objc var url: NSString
+  /// 本地文件路径 / Local file path.
   @objc var filePath: NSString
+  /// 文件字节数 / File size in bytes.
   @objc var sizeBytes: Int64
+  /// 创建时间戳（毫秒）/ Creation timestamp in ms.
   @objc var createdAtMs: Int64
+  /// 最近访问时间戳（毫秒）/ Last access timestamp in ms.
   @objc var lastAccessedAtMs: Int64
+  /// 过期时间戳（毫秒）/ Expiration timestamp in ms.
   @objc var expiresAtMs: Int64
+  /// 命中次数 / Hit count.
   @objc var hitCount: Int64
+  /// 可选分组标签 / Optional tag.
   @objc var tag: NSString? = nil
+  /// 可选 MIME 类型 / Optional MIME type.
   @objc var mimeType: NSString? = nil
+  /// 可选 ETag / Optional HTTP ETag.
   @objc var eTag: NSString? = nil
+  /// 可选 Last-Modified / Optional HTTP Last-Modified.
   @objc var lastModified: NSString? = nil
+  /// 可选校验摘要 / Optional checksum digest.
   @objc var checksum: NSString? = nil
+  /// 校验和算法 / Checksum algorithm.
   @objc var checksumAlgorithm: WireCacheChecksumAlgorithm
+  /// 是否置顶 / Whether pinned.
   @objc var pinned: Bool
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -939,12 +1224,28 @@ struct WireCacheEntry: Hashable, CustomStringConvertible {
   }
 }
 
+/// 传输层下载结果消息。
+///
+/// Wire message representing the outcome of a download/cache fetch operation.
+///
 /// Generated class from Pigeon that represents data sent in messages.
 struct WireCacheFetchResult: Hashable, CustomStringConvertible {
+  /// 缓存条目元数据 / Cached entry metadata.
   var entry: WireCacheEntry? = nil
+  /// 结果来源 / Result source.
   var source: WireCacheResultSource
+  /// 可选 HTTP 状态码 / Optional HTTP status code.
   var httpStatusCode: Int64? = nil
+  /// 总耗时（毫秒）/ Elapsed duration in ms.
   var elapsedMs: Int64
+  /// 是否实际使用了多线程分片下载 / Whether multi-threaded chunked download was used.
+  var usedChunkedDownload: Bool
+  /// 是否从磁盘断点续传恢复 / Whether resumed from a disk checkpoint.
+  var resumedFromPartial: Bool
+  /// 实际下载分片总数 / Total number of chunks downloaded.
+  var chunkCount: Int64
+  /// 实际使用的最大并发线程数 / Maximum concurrent threads used.
+  var threadsUsed: Int64
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -953,12 +1254,20 @@ struct WireCacheFetchResult: Hashable, CustomStringConvertible {
     let source = pigeonVar_list[1] as! WireCacheResultSource
     let httpStatusCode: Int64? = nilOrValue(pigeonVar_list[2])
     let elapsedMs = pigeonVar_list[3] as! Int64
+    let usedChunkedDownload = pigeonVar_list[4] as! Bool
+    let resumedFromPartial = pigeonVar_list[5] as! Bool
+    let chunkCount = pigeonVar_list[6] as! Int64
+    let threadsUsed = pigeonVar_list[7] as! Int64
 
     return WireCacheFetchResult(
       entry: entry,
       source: source,
       httpStatusCode: httpStatusCode,
-      elapsedMs: elapsedMs
+      elapsedMs: elapsedMs,
+      usedChunkedDownload: usedChunkedDownload,
+      resumedFromPartial: resumedFromPartial,
+      chunkCount: chunkCount,
+      threadsUsed: threadsUsed
     )
   }
   func toList() -> [Any?] {
@@ -967,13 +1276,17 @@ struct WireCacheFetchResult: Hashable, CustomStringConvertible {
       source,
       httpStatusCode,
       elapsedMs,
+      usedChunkedDownload,
+      resumedFromPartial,
+      chunkCount,
+      threadsUsed,
     ]
   }
   static func == (lhs: WireCacheFetchResult, rhs: WireCacheFetchResult) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return CacheMessagesPigeonInternal.deepEquals(lhs.entry, rhs.entry) && CacheMessagesPigeonInternal.deepEquals(lhs.source, rhs.source) && CacheMessagesPigeonInternal.deepEquals(lhs.httpStatusCode, rhs.httpStatusCode) && CacheMessagesPigeonInternal.deepEquals(lhs.elapsedMs, rhs.elapsedMs)
+    return CacheMessagesPigeonInternal.deepEquals(lhs.entry, rhs.entry) && CacheMessagesPigeonInternal.deepEquals(lhs.source, rhs.source) && CacheMessagesPigeonInternal.deepEquals(lhs.httpStatusCode, rhs.httpStatusCode) && CacheMessagesPigeonInternal.deepEquals(lhs.elapsedMs, rhs.elapsedMs) && CacheMessagesPigeonInternal.deepEquals(lhs.usedChunkedDownload, rhs.usedChunkedDownload) && CacheMessagesPigeonInternal.deepEquals(lhs.resumedFromPartial, rhs.resumedFromPartial) && CacheMessagesPigeonInternal.deepEquals(lhs.chunkCount, rhs.chunkCount) && CacheMessagesPigeonInternal.deepEquals(lhs.threadsUsed, rhs.threadsUsed)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -982,30 +1295,58 @@ struct WireCacheFetchResult: Hashable, CustomStringConvertible {
     CacheMessagesPigeonInternal.deepHash(value: source, hasher: &hasher)
     CacheMessagesPigeonInternal.deepHash(value: httpStatusCode, hasher: &hasher)
     CacheMessagesPigeonInternal.deepHash(value: elapsedMs, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: usedChunkedDownload, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: resumedFromPartial, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: chunkCount, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: threadsUsed, hasher: &hasher)
   }
 
   public var description: String {
-    return "WireCacheFetchResult(entry: \(String(describing: entry)), source: \(String(describing: source)), httpStatusCode: \(String(describing: httpStatusCode)), elapsedMs: \(String(describing: elapsedMs)))"
+    return "WireCacheFetchResult(entry: \(String(describing: entry)), source: \(String(describing: source)), httpStatusCode: \(String(describing: httpStatusCode)), elapsedMs: \(String(describing: elapsedMs)), usedChunkedDownload: \(String(describing: usedChunkedDownload)), resumedFromPartial: \(String(describing: resumedFromPartial)), chunkCount: \(String(describing: chunkCount)), threadsUsed: \(String(describing: threadsUsed)))"
   }
 }
 
+/// 传输层下载结果消息。
+///
+/// Wire message representing the outcome of a download/cache fetch operation.
+///
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 @objc class WireCacheFetchResultBridge: NSObject {
   @objc init(
     entry: WireCacheEntryBridge? = nil,
     source: WireCacheResultSource,
     httpStatusCode: NSNumber? = nil,
-    elapsedMs: Int64
+    elapsedMs: Int64,
+    usedChunkedDownload: Bool,
+    resumedFromPartial: Bool,
+    chunkCount: Int64,
+    threadsUsed: Int64
   ) {
     self.entry = entry
     self.source = source
     self.httpStatusCode = httpStatusCode
     self.elapsedMs = elapsedMs
+    self.usedChunkedDownload = usedChunkedDownload
+    self.resumedFromPartial = resumedFromPartial
+    self.chunkCount = chunkCount
+    self.threadsUsed = threadsUsed
   }
+  /// 缓存条目元数据 / Cached entry metadata.
   @objc var entry: WireCacheEntryBridge? = nil
+  /// 结果来源 / Result source.
   @objc var source: WireCacheResultSource
+  /// 可选 HTTP 状态码 / Optional HTTP status code.
   @objc var httpStatusCode: NSNumber? = nil
+  /// 总耗时（毫秒）/ Elapsed duration in ms.
   @objc var elapsedMs: Int64
+  /// 是否实际使用了多线程分片下载 / Whether multi-threaded chunked download was used.
+  @objc var usedChunkedDownload: Bool
+  /// 是否从磁盘断点续传恢复 / Whether resumed from a disk checkpoint.
+  @objc var resumedFromPartial: Bool
+  /// 实际下载分片总数 / Total number of chunks downloaded.
+  @objc var chunkCount: Int64
+  /// 实际使用的最大并发线程数 / Maximum concurrent threads used.
+  @objc var threadsUsed: Int64
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
   static func fromSwift(_ pigeonVar_Class: WireCacheFetchResult?) -> WireCacheFetchResultBridge? {
@@ -1017,6 +1358,10 @@ struct WireCacheFetchResult: Hashable, CustomStringConvertible {
       source: pigeonVar_Class!.source,
       httpStatusCode: CacheMessagesPigeonInternal.isNullish(pigeonVar_Class!.httpStatusCode) ? nil : NSNumber(value: pigeonVar_Class!.httpStatusCode!),
       elapsedMs: pigeonVar_Class!.elapsedMs,
+      usedChunkedDownload: pigeonVar_Class!.usedChunkedDownload,
+      resumedFromPartial: pigeonVar_Class!.resumedFromPartial,
+      chunkCount: pigeonVar_Class!.chunkCount,
+      threadsUsed: pigeonVar_Class!.threadsUsed,
     )
   }
   func toSwift() -> WireCacheFetchResult {
@@ -1025,19 +1370,46 @@ struct WireCacheFetchResult: Hashable, CustomStringConvertible {
       source: source,
       httpStatusCode: CacheMessagesPigeonInternal.isNullish(httpStatusCode) ? nil : httpStatusCode!.int64Value,
       elapsedMs: elapsedMs,
+      usedChunkedDownload: usedChunkedDownload,
+      resumedFromPartial: resumedFromPartial,
+      chunkCount: chunkCount,
+      threadsUsed: threadsUsed,
     )
   }
 }
 
+/// 传输层实时进度事件消息。
+///
+/// Wire message representing a real-time download progress event.
+///
 /// Generated class from Pigeon that represents data sent in messages.
 struct WireCacheProgressEvent: Hashable, CustomStringConvertible {
+  /// 缓存键 / Cache key.
   var key: String
+  /// 源 URL / Source URL.
   var url: String
+  /// 传输状态 / Transfer state.
   var state: WireCacheTransferState
+  /// 已接收字节数 / Cumulative bytes received.
   var bytesReceived: Int64
+  /// 总字节数 / Expected total bytes.
   var totalBytes: Int64
+  /// 可选文件路径 / Optional file path.
   var filePath: String? = nil
+  /// 可选错误消息 / Optional error message.
   var errorMessage: String? = nil
+  /// 实时下载速率（字节/秒）/ Real-time speed in bytes per second.
+  var speedBytesPerSecond: Int64
+  /// 当前活跃线程数 / Active chunk threads.
+  var activeThreads: Int64
+  /// 已完成分片数 / Completed chunks.
+  var completedChunks: Int64
+  /// 总分片数 / Total chunks.
+  var totalChunks: Int64
+  /// 是否处于分片模式 / Whether chunked mode is active.
+  var isChunked: Bool
+  /// 是否从历史断点恢复 / Whether resumed from checkpoint.
+  var isResumed: Bool
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -1049,6 +1421,12 @@ struct WireCacheProgressEvent: Hashable, CustomStringConvertible {
     let totalBytes = pigeonVar_list[4] as! Int64
     let filePath: String? = nilOrValue(pigeonVar_list[5])
     let errorMessage: String? = nilOrValue(pigeonVar_list[6])
+    let speedBytesPerSecond = pigeonVar_list[7] as! Int64
+    let activeThreads = pigeonVar_list[8] as! Int64
+    let completedChunks = pigeonVar_list[9] as! Int64
+    let totalChunks = pigeonVar_list[10] as! Int64
+    let isChunked = pigeonVar_list[11] as! Bool
+    let isResumed = pigeonVar_list[12] as! Bool
 
     return WireCacheProgressEvent(
       key: key,
@@ -1057,7 +1435,13 @@ struct WireCacheProgressEvent: Hashable, CustomStringConvertible {
       bytesReceived: bytesReceived,
       totalBytes: totalBytes,
       filePath: filePath,
-      errorMessage: errorMessage
+      errorMessage: errorMessage,
+      speedBytesPerSecond: speedBytesPerSecond,
+      activeThreads: activeThreads,
+      completedChunks: completedChunks,
+      totalChunks: totalChunks,
+      isChunked: isChunked,
+      isResumed: isResumed
     )
   }
   func toList() -> [Any?] {
@@ -1069,13 +1453,19 @@ struct WireCacheProgressEvent: Hashable, CustomStringConvertible {
       totalBytes,
       filePath,
       errorMessage,
+      speedBytesPerSecond,
+      activeThreads,
+      completedChunks,
+      totalChunks,
+      isChunked,
+      isResumed,
     ]
   }
   static func == (lhs: WireCacheProgressEvent, rhs: WireCacheProgressEvent) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return CacheMessagesPigeonInternal.deepEquals(lhs.key, rhs.key) && CacheMessagesPigeonInternal.deepEquals(lhs.url, rhs.url) && CacheMessagesPigeonInternal.deepEquals(lhs.state, rhs.state) && CacheMessagesPigeonInternal.deepEquals(lhs.bytesReceived, rhs.bytesReceived) && CacheMessagesPigeonInternal.deepEquals(lhs.totalBytes, rhs.totalBytes) && CacheMessagesPigeonInternal.deepEquals(lhs.filePath, rhs.filePath) && CacheMessagesPigeonInternal.deepEquals(lhs.errorMessage, rhs.errorMessage)
+    return CacheMessagesPigeonInternal.deepEquals(lhs.key, rhs.key) && CacheMessagesPigeonInternal.deepEquals(lhs.url, rhs.url) && CacheMessagesPigeonInternal.deepEquals(lhs.state, rhs.state) && CacheMessagesPigeonInternal.deepEquals(lhs.bytesReceived, rhs.bytesReceived) && CacheMessagesPigeonInternal.deepEquals(lhs.totalBytes, rhs.totalBytes) && CacheMessagesPigeonInternal.deepEquals(lhs.filePath, rhs.filePath) && CacheMessagesPigeonInternal.deepEquals(lhs.errorMessage, rhs.errorMessage) && CacheMessagesPigeonInternal.deepEquals(lhs.speedBytesPerSecond, rhs.speedBytesPerSecond) && CacheMessagesPigeonInternal.deepEquals(lhs.activeThreads, rhs.activeThreads) && CacheMessagesPigeonInternal.deepEquals(lhs.completedChunks, rhs.completedChunks) && CacheMessagesPigeonInternal.deepEquals(lhs.totalChunks, rhs.totalChunks) && CacheMessagesPigeonInternal.deepEquals(lhs.isChunked, rhs.isChunked) && CacheMessagesPigeonInternal.deepEquals(lhs.isResumed, rhs.isResumed)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -1087,13 +1477,23 @@ struct WireCacheProgressEvent: Hashable, CustomStringConvertible {
     CacheMessagesPigeonInternal.deepHash(value: totalBytes, hasher: &hasher)
     CacheMessagesPigeonInternal.deepHash(value: filePath, hasher: &hasher)
     CacheMessagesPigeonInternal.deepHash(value: errorMessage, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: speedBytesPerSecond, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: activeThreads, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: completedChunks, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: totalChunks, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: isChunked, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: isResumed, hasher: &hasher)
   }
 
   public var description: String {
-    return "WireCacheProgressEvent(key: \(String(describing: key)), url: \(String(describing: url)), state: \(String(describing: state)), bytesReceived: \(String(describing: bytesReceived)), totalBytes: \(String(describing: totalBytes)), filePath: \(String(describing: filePath)), errorMessage: \(String(describing: errorMessage)))"
+    return "WireCacheProgressEvent(key: \(String(describing: key)), url: \(String(describing: url)), state: \(String(describing: state)), bytesReceived: \(String(describing: bytesReceived)), totalBytes: \(String(describing: totalBytes)), filePath: \(String(describing: filePath)), errorMessage: \(String(describing: errorMessage)), speedBytesPerSecond: \(String(describing: speedBytesPerSecond)), activeThreads: \(String(describing: activeThreads)), completedChunks: \(String(describing: completedChunks)), totalChunks: \(String(describing: totalChunks)), isChunked: \(String(describing: isChunked)), isResumed: \(String(describing: isResumed)))"
   }
 }
 
+/// 传输层实时进度事件消息。
+///
+/// Wire message representing a real-time download progress event.
+///
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 @objc class WireCacheProgressEventBridge: NSObject {
   @objc init(
@@ -1103,7 +1503,13 @@ struct WireCacheProgressEvent: Hashable, CustomStringConvertible {
     bytesReceived: Int64,
     totalBytes: Int64,
     filePath: NSString? = nil,
-    errorMessage: NSString? = nil
+    errorMessage: NSString? = nil,
+    speedBytesPerSecond: Int64,
+    activeThreads: Int64,
+    completedChunks: Int64,
+    totalChunks: Int64,
+    isChunked: Bool,
+    isResumed: Bool
   ) {
     self.key = key
     self.url = url
@@ -1112,14 +1518,39 @@ struct WireCacheProgressEvent: Hashable, CustomStringConvertible {
     self.totalBytes = totalBytes
     self.filePath = filePath
     self.errorMessage = errorMessage
+    self.speedBytesPerSecond = speedBytesPerSecond
+    self.activeThreads = activeThreads
+    self.completedChunks = completedChunks
+    self.totalChunks = totalChunks
+    self.isChunked = isChunked
+    self.isResumed = isResumed
   }
+  /// 缓存键 / Cache key.
   @objc var key: NSString
+  /// 源 URL / Source URL.
   @objc var url: NSString
+  /// 传输状态 / Transfer state.
   @objc var state: WireCacheTransferState
+  /// 已接收字节数 / Cumulative bytes received.
   @objc var bytesReceived: Int64
+  /// 总字节数 / Expected total bytes.
   @objc var totalBytes: Int64
+  /// 可选文件路径 / Optional file path.
   @objc var filePath: NSString? = nil
+  /// 可选错误消息 / Optional error message.
   @objc var errorMessage: NSString? = nil
+  /// 实时下载速率（字节/秒）/ Real-time speed in bytes per second.
+  @objc var speedBytesPerSecond: Int64
+  /// 当前活跃线程数 / Active chunk threads.
+  @objc var activeThreads: Int64
+  /// 已完成分片数 / Completed chunks.
+  @objc var completedChunks: Int64
+  /// 总分片数 / Total chunks.
+  @objc var totalChunks: Int64
+  /// 是否处于分片模式 / Whether chunked mode is active.
+  @objc var isChunked: Bool
+  /// 是否从历史断点恢复 / Whether resumed from checkpoint.
+  @objc var isResumed: Bool
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
   static func fromSwift(_ pigeonVar_Class: WireCacheProgressEvent?) -> WireCacheProgressEventBridge? {
@@ -1134,6 +1565,12 @@ struct WireCacheProgressEvent: Hashable, CustomStringConvertible {
       totalBytes: pigeonVar_Class!.totalBytes,
       filePath: pigeonVar_Class!.filePath as NSString?,
       errorMessage: pigeonVar_Class!.errorMessage as NSString?,
+      speedBytesPerSecond: pigeonVar_Class!.speedBytesPerSecond,
+      activeThreads: pigeonVar_Class!.activeThreads,
+      completedChunks: pigeonVar_Class!.completedChunks,
+      totalChunks: pigeonVar_Class!.totalChunks,
+      isChunked: pigeonVar_Class!.isChunked,
+      isResumed: pigeonVar_Class!.isResumed,
     )
   }
   func toSwift() -> WireCacheProgressEvent {
@@ -1145,21 +1582,219 @@ struct WireCacheProgressEvent: Hashable, CustomStringConvertible {
       totalBytes: totalBytes,
       filePath: filePath as String?,
       errorMessage: errorMessage as String?,
+      speedBytesPerSecond: speedBytesPerSecond,
+      activeThreads: activeThreads,
+      completedChunks: completedChunks,
+      totalChunks: totalChunks,
+      isChunked: isChunked,
+      isResumed: isResumed,
     )
   }
 }
 
+/// 传输层未完成断点下载记录消息。
+///
+/// Wire message representing an incomplete download checkpoint on disk.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct WireCacheIncompleteDownload: Hashable, CustomStringConvertible {
+  /// 缓存键 / Cache key.
+  var key: String
+  /// 原始 URL / Source URL.
+  var url: String
+  /// 文件总字节数 / Total file size in bytes.
+  var totalBytes: Int64
+  /// 已落盘字节数 / Persisted bytes so far.
+  var downloadedBytes: Int64
+  /// 总分片数 / Total chunk count.
+  var totalChunks: Int64
+  /// 已完成分片数 / Completed chunk count.
+  var completedChunks: Int64
+  /// 可选 ETag / Optional HTTP ETag.
+  var eTag: String? = nil
+  /// 可选 Last-Modified / Optional HTTP Last-Modified.
+  var lastModified: String? = nil
+  /// 最后更新时间戳（毫秒）/ Last updated timestamp in ms.
+  var updatedAtMs: Int64
+  /// 过期时间戳（毫秒）/ Expiration timestamp in ms.
+  var expiresAtMs: Int64
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> WireCacheIncompleteDownload? {
+    let key = pigeonVar_list[0] as! String
+    let url = pigeonVar_list[1] as! String
+    let totalBytes = pigeonVar_list[2] as! Int64
+    let downloadedBytes = pigeonVar_list[3] as! Int64
+    let totalChunks = pigeonVar_list[4] as! Int64
+    let completedChunks = pigeonVar_list[5] as! Int64
+    let eTag: String? = nilOrValue(pigeonVar_list[6])
+    let lastModified: String? = nilOrValue(pigeonVar_list[7])
+    let updatedAtMs = pigeonVar_list[8] as! Int64
+    let expiresAtMs = pigeonVar_list[9] as! Int64
+
+    return WireCacheIncompleteDownload(
+      key: key,
+      url: url,
+      totalBytes: totalBytes,
+      downloadedBytes: downloadedBytes,
+      totalChunks: totalChunks,
+      completedChunks: completedChunks,
+      eTag: eTag,
+      lastModified: lastModified,
+      updatedAtMs: updatedAtMs,
+      expiresAtMs: expiresAtMs
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      key,
+      url,
+      totalBytes,
+      downloadedBytes,
+      totalChunks,
+      completedChunks,
+      eTag,
+      lastModified,
+      updatedAtMs,
+      expiresAtMs,
+    ]
+  }
+  static func == (lhs: WireCacheIncompleteDownload, rhs: WireCacheIncompleteDownload) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return CacheMessagesPigeonInternal.deepEquals(lhs.key, rhs.key) && CacheMessagesPigeonInternal.deepEquals(lhs.url, rhs.url) && CacheMessagesPigeonInternal.deepEquals(lhs.totalBytes, rhs.totalBytes) && CacheMessagesPigeonInternal.deepEquals(lhs.downloadedBytes, rhs.downloadedBytes) && CacheMessagesPigeonInternal.deepEquals(lhs.totalChunks, rhs.totalChunks) && CacheMessagesPigeonInternal.deepEquals(lhs.completedChunks, rhs.completedChunks) && CacheMessagesPigeonInternal.deepEquals(lhs.eTag, rhs.eTag) && CacheMessagesPigeonInternal.deepEquals(lhs.lastModified, rhs.lastModified) && CacheMessagesPigeonInternal.deepEquals(lhs.updatedAtMs, rhs.updatedAtMs) && CacheMessagesPigeonInternal.deepEquals(lhs.expiresAtMs, rhs.expiresAtMs)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("WireCacheIncompleteDownload")
+    CacheMessagesPigeonInternal.deepHash(value: key, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: url, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: totalBytes, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: downloadedBytes, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: totalChunks, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: completedChunks, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: eTag, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: lastModified, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: updatedAtMs, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: expiresAtMs, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "WireCacheIncompleteDownload(key: \(String(describing: key)), url: \(String(describing: url)), totalBytes: \(String(describing: totalBytes)), downloadedBytes: \(String(describing: downloadedBytes)), totalChunks: \(String(describing: totalChunks)), completedChunks: \(String(describing: completedChunks)), eTag: \(String(describing: eTag)), lastModified: \(String(describing: lastModified)), updatedAtMs: \(String(describing: updatedAtMs)), expiresAtMs: \(String(describing: expiresAtMs)))"
+  }
+}
+
+/// 传输层未完成断点下载记录消息。
+///
+/// Wire message representing an incomplete download checkpoint on disk.
+///
+/// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
+@objc class WireCacheIncompleteDownloadBridge: NSObject {
+  @objc init(
+    key: NSString,
+    url: NSString,
+    totalBytes: Int64,
+    downloadedBytes: Int64,
+    totalChunks: Int64,
+    completedChunks: Int64,
+    eTag: NSString? = nil,
+    lastModified: NSString? = nil,
+    updatedAtMs: Int64,
+    expiresAtMs: Int64
+  ) {
+    self.key = key
+    self.url = url
+    self.totalBytes = totalBytes
+    self.downloadedBytes = downloadedBytes
+    self.totalChunks = totalChunks
+    self.completedChunks = completedChunks
+    self.eTag = eTag
+    self.lastModified = lastModified
+    self.updatedAtMs = updatedAtMs
+    self.expiresAtMs = expiresAtMs
+  }
+  /// 缓存键 / Cache key.
+  @objc var key: NSString
+  /// 原始 URL / Source URL.
+  @objc var url: NSString
+  /// 文件总字节数 / Total file size in bytes.
+  @objc var totalBytes: Int64
+  /// 已落盘字节数 / Persisted bytes so far.
+  @objc var downloadedBytes: Int64
+  /// 总分片数 / Total chunk count.
+  @objc var totalChunks: Int64
+  /// 已完成分片数 / Completed chunk count.
+  @objc var completedChunks: Int64
+  /// 可选 ETag / Optional HTTP ETag.
+  @objc var eTag: NSString? = nil
+  /// 可选 Last-Modified / Optional HTTP Last-Modified.
+  @objc var lastModified: NSString? = nil
+  /// 最后更新时间戳（毫秒）/ Last updated timestamp in ms.
+  @objc var updatedAtMs: Int64
+  /// 过期时间戳（毫秒）/ Expiration timestamp in ms.
+  @objc var expiresAtMs: Int64
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromSwift(_ pigeonVar_Class: WireCacheIncompleteDownload?) -> WireCacheIncompleteDownloadBridge? {
+    if (CacheMessagesPigeonInternal.isNullish(pigeonVar_Class)) {
+      return nil
+    }
+    return WireCacheIncompleteDownloadBridge(
+      key: pigeonVar_Class!.key as NSString,
+      url: pigeonVar_Class!.url as NSString,
+      totalBytes: pigeonVar_Class!.totalBytes,
+      downloadedBytes: pigeonVar_Class!.downloadedBytes,
+      totalChunks: pigeonVar_Class!.totalChunks,
+      completedChunks: pigeonVar_Class!.completedChunks,
+      eTag: pigeonVar_Class!.eTag as NSString?,
+      lastModified: pigeonVar_Class!.lastModified as NSString?,
+      updatedAtMs: pigeonVar_Class!.updatedAtMs,
+      expiresAtMs: pigeonVar_Class!.expiresAtMs,
+    )
+  }
+  func toSwift() -> WireCacheIncompleteDownload {
+    return WireCacheIncompleteDownload (
+      key: key as String,
+      url: url as String,
+      totalBytes: totalBytes,
+      downloadedBytes: downloadedBytes,
+      totalChunks: totalChunks,
+      completedChunks: completedChunks,
+      eTag: eTag as String?,
+      lastModified: lastModified as String?,
+      updatedAtMs: updatedAtMs,
+      expiresAtMs: expiresAtMs,
+    )
+  }
+}
+
+/// 传输层缓存统计信息消息。
+///
+/// Wire message carrying aggregated cache statistics.
+///
 /// Generated class from Pigeon that represents data sent in messages.
 struct WireCacheStats: Hashable, CustomStringConvertible {
+  /// 总条目数 / Total entries.
   var totalEntries: Int64
+  /// 总字节数 / Total bytes.
   var totalBytes: Int64
+  /// 过期条目数 / Expired entries.
   var expiredEntries: Int64
+  /// 置顶条目数 / Pinned entries.
   var pinnedEntries: Int64
+  /// 最大磁盘配额字节数 / Max disk cache quota bytes.
   var maxDiskCacheBytes: Int64
+  /// 缓存目录路径 / Cache directory path.
   var cacheDirectoryPath: String
+  /// 累计命中次数 / Cumulative hits.
   var hitCount: Int64
+  /// 累计未命中次数 / Cumulative misses.
   var missCount: Int64
+  /// 累计淘汰次数 / Cumulative evictions.
   var evictionCount: Int64
+  /// 分标签字节分布 / Bytes grouped by tag.
   var bytesByTag: [String: Int64]
 
 
@@ -1229,6 +1864,10 @@ struct WireCacheStats: Hashable, CustomStringConvertible {
   }
 }
 
+/// 传输层缓存统计信息消息。
+///
+/// Wire message carrying aggregated cache statistics.
+///
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 @objc class WireCacheStatsBridge: NSObject {
   @objc init(
@@ -1254,15 +1893,25 @@ struct WireCacheStats: Hashable, CustomStringConvertible {
     self.evictionCount = evictionCount
     self.bytesByTag = bytesByTag
   }
+  /// 总条目数 / Total entries.
   @objc var totalEntries: Int64
+  /// 总字节数 / Total bytes.
   @objc var totalBytes: Int64
+  /// 过期条目数 / Expired entries.
   @objc var expiredEntries: Int64
+  /// 置顶条目数 / Pinned entries.
   @objc var pinnedEntries: Int64
+  /// 最大磁盘配额字节数 / Max disk cache quota bytes.
   @objc var maxDiskCacheBytes: Int64
+  /// 缓存目录路径 / Cache directory path.
   @objc var cacheDirectoryPath: NSString
+  /// 累计命中次数 / Cumulative hits.
   @objc var hitCount: Int64
+  /// 累计未命中次数 / Cumulative misses.
   @objc var missCount: Int64
+  /// 累计淘汰次数 / Cumulative evictions.
   @objc var evictionCount: Int64
+  /// 分标签字节分布 / Bytes grouped by tag.
   @objc var bytesByTag: [NSObject: NSObject]
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -1299,15 +1948,30 @@ struct WireCacheStats: Hashable, CustomStringConvertible {
   }
 }
 
+/// 传输层宿主平台能力消息。
+///
+/// Wire message describing host platform caching capabilities.
+///
 /// Generated class from Pigeon that represents data sent in messages.
 struct WireCachePlatformCapabilities: Hashable, CustomStringConvertible {
+  /// 平台名称 / Platform name.
   var platformName: String
+  /// 是否支持文件系统路径 / Whether filesystem paths are supported.
   var supportsFileSystemPaths: Bool
+  /// 是否支持 HTTP 304 条件重校验 / Whether conditional HTTP revalidation is supported.
   var supportsConditionalHttpRevalidation: Bool
+  /// 是否支持原生加密哈希 / Whether native crypto hashing is supported.
   var supportsNativeCryptoHash: Bool
+  /// 是否支持低空间自动清理 / Whether low-disk-space eviction notifications are supported.
   var supportsLowDiskSpaceNotifications: Bool
+  /// 底层存储机制描述 / Storage mechanism description.
   var storageMechanism: String
+  /// 默认缓存根路径 / Default cache root path.
   var defaultCacheRootPath: String
+  /// 是否支持多线程分片下载 / Whether multi-threaded chunked download is supported.
+  var supportsChunkedDownload: Bool
+  /// 是否支持断点续传 / Whether resumable download is supported.
+  var supportsResumableDownload: Bool
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -1319,6 +1983,8 @@ struct WireCachePlatformCapabilities: Hashable, CustomStringConvertible {
     let supportsLowDiskSpaceNotifications = pigeonVar_list[4] as! Bool
     let storageMechanism = pigeonVar_list[5] as! String
     let defaultCacheRootPath = pigeonVar_list[6] as! String
+    let supportsChunkedDownload = pigeonVar_list[7] as! Bool
+    let supportsResumableDownload = pigeonVar_list[8] as! Bool
 
     return WireCachePlatformCapabilities(
       platformName: platformName,
@@ -1327,7 +1993,9 @@ struct WireCachePlatformCapabilities: Hashable, CustomStringConvertible {
       supportsNativeCryptoHash: supportsNativeCryptoHash,
       supportsLowDiskSpaceNotifications: supportsLowDiskSpaceNotifications,
       storageMechanism: storageMechanism,
-      defaultCacheRootPath: defaultCacheRootPath
+      defaultCacheRootPath: defaultCacheRootPath,
+      supportsChunkedDownload: supportsChunkedDownload,
+      supportsResumableDownload: supportsResumableDownload
     )
   }
   func toList() -> [Any?] {
@@ -1339,13 +2007,15 @@ struct WireCachePlatformCapabilities: Hashable, CustomStringConvertible {
       supportsLowDiskSpaceNotifications,
       storageMechanism,
       defaultCacheRootPath,
+      supportsChunkedDownload,
+      supportsResumableDownload,
     ]
   }
   static func == (lhs: WireCachePlatformCapabilities, rhs: WireCachePlatformCapabilities) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return CacheMessagesPigeonInternal.deepEquals(lhs.platformName, rhs.platformName) && CacheMessagesPigeonInternal.deepEquals(lhs.supportsFileSystemPaths, rhs.supportsFileSystemPaths) && CacheMessagesPigeonInternal.deepEquals(lhs.supportsConditionalHttpRevalidation, rhs.supportsConditionalHttpRevalidation) && CacheMessagesPigeonInternal.deepEquals(lhs.supportsNativeCryptoHash, rhs.supportsNativeCryptoHash) && CacheMessagesPigeonInternal.deepEquals(lhs.supportsLowDiskSpaceNotifications, rhs.supportsLowDiskSpaceNotifications) && CacheMessagesPigeonInternal.deepEquals(lhs.storageMechanism, rhs.storageMechanism) && CacheMessagesPigeonInternal.deepEquals(lhs.defaultCacheRootPath, rhs.defaultCacheRootPath)
+    return CacheMessagesPigeonInternal.deepEquals(lhs.platformName, rhs.platformName) && CacheMessagesPigeonInternal.deepEquals(lhs.supportsFileSystemPaths, rhs.supportsFileSystemPaths) && CacheMessagesPigeonInternal.deepEquals(lhs.supportsConditionalHttpRevalidation, rhs.supportsConditionalHttpRevalidation) && CacheMessagesPigeonInternal.deepEquals(lhs.supportsNativeCryptoHash, rhs.supportsNativeCryptoHash) && CacheMessagesPigeonInternal.deepEquals(lhs.supportsLowDiskSpaceNotifications, rhs.supportsLowDiskSpaceNotifications) && CacheMessagesPigeonInternal.deepEquals(lhs.storageMechanism, rhs.storageMechanism) && CacheMessagesPigeonInternal.deepEquals(lhs.defaultCacheRootPath, rhs.defaultCacheRootPath) && CacheMessagesPigeonInternal.deepEquals(lhs.supportsChunkedDownload, rhs.supportsChunkedDownload) && CacheMessagesPigeonInternal.deepEquals(lhs.supportsResumableDownload, rhs.supportsResumableDownload)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -1357,13 +2027,19 @@ struct WireCachePlatformCapabilities: Hashable, CustomStringConvertible {
     CacheMessagesPigeonInternal.deepHash(value: supportsLowDiskSpaceNotifications, hasher: &hasher)
     CacheMessagesPigeonInternal.deepHash(value: storageMechanism, hasher: &hasher)
     CacheMessagesPigeonInternal.deepHash(value: defaultCacheRootPath, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: supportsChunkedDownload, hasher: &hasher)
+    CacheMessagesPigeonInternal.deepHash(value: supportsResumableDownload, hasher: &hasher)
   }
 
   public var description: String {
-    return "WireCachePlatformCapabilities(platformName: \(String(describing: platformName)), supportsFileSystemPaths: \(String(describing: supportsFileSystemPaths)), supportsConditionalHttpRevalidation: \(String(describing: supportsConditionalHttpRevalidation)), supportsNativeCryptoHash: \(String(describing: supportsNativeCryptoHash)), supportsLowDiskSpaceNotifications: \(String(describing: supportsLowDiskSpaceNotifications)), storageMechanism: \(String(describing: storageMechanism)), defaultCacheRootPath: \(String(describing: defaultCacheRootPath)))"
+    return "WireCachePlatformCapabilities(platformName: \(String(describing: platformName)), supportsFileSystemPaths: \(String(describing: supportsFileSystemPaths)), supportsConditionalHttpRevalidation: \(String(describing: supportsConditionalHttpRevalidation)), supportsNativeCryptoHash: \(String(describing: supportsNativeCryptoHash)), supportsLowDiskSpaceNotifications: \(String(describing: supportsLowDiskSpaceNotifications)), storageMechanism: \(String(describing: storageMechanism)), defaultCacheRootPath: \(String(describing: defaultCacheRootPath)), supportsChunkedDownload: \(String(describing: supportsChunkedDownload)), supportsResumableDownload: \(String(describing: supportsResumableDownload)))"
   }
 }
 
+/// 传输层宿主平台能力消息。
+///
+/// Wire message describing host platform caching capabilities.
+///
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 @objc class WireCachePlatformCapabilitiesBridge: NSObject {
   @objc init(
@@ -1373,7 +2049,9 @@ struct WireCachePlatformCapabilities: Hashable, CustomStringConvertible {
     supportsNativeCryptoHash: Bool,
     supportsLowDiskSpaceNotifications: Bool,
     storageMechanism: NSString,
-    defaultCacheRootPath: NSString
+    defaultCacheRootPath: NSString,
+    supportsChunkedDownload: Bool,
+    supportsResumableDownload: Bool
   ) {
     self.platformName = platformName
     self.supportsFileSystemPaths = supportsFileSystemPaths
@@ -1382,14 +2060,27 @@ struct WireCachePlatformCapabilities: Hashable, CustomStringConvertible {
     self.supportsLowDiskSpaceNotifications = supportsLowDiskSpaceNotifications
     self.storageMechanism = storageMechanism
     self.defaultCacheRootPath = defaultCacheRootPath
+    self.supportsChunkedDownload = supportsChunkedDownload
+    self.supportsResumableDownload = supportsResumableDownload
   }
+  /// 平台名称 / Platform name.
   @objc var platformName: NSString
+  /// 是否支持文件系统路径 / Whether filesystem paths are supported.
   @objc var supportsFileSystemPaths: Bool
+  /// 是否支持 HTTP 304 条件重校验 / Whether conditional HTTP revalidation is supported.
   @objc var supportsConditionalHttpRevalidation: Bool
+  /// 是否支持原生加密哈希 / Whether native crypto hashing is supported.
   @objc var supportsNativeCryptoHash: Bool
+  /// 是否支持低空间自动清理 / Whether low-disk-space eviction notifications are supported.
   @objc var supportsLowDiskSpaceNotifications: Bool
+  /// 底层存储机制描述 / Storage mechanism description.
   @objc var storageMechanism: NSString
+  /// 默认缓存根路径 / Default cache root path.
   @objc var defaultCacheRootPath: NSString
+  /// 是否支持多线程分片下载 / Whether multi-threaded chunked download is supported.
+  @objc var supportsChunkedDownload: Bool
+  /// 是否支持断点续传 / Whether resumable download is supported.
+  @objc var supportsResumableDownload: Bool
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
   static func fromSwift(_ pigeonVar_Class: WireCachePlatformCapabilities?) -> WireCachePlatformCapabilitiesBridge? {
@@ -1404,6 +2095,8 @@ struct WireCachePlatformCapabilities: Hashable, CustomStringConvertible {
       supportsLowDiskSpaceNotifications: pigeonVar_Class!.supportsLowDiskSpaceNotifications,
       storageMechanism: pigeonVar_Class!.storageMechanism as NSString,
       defaultCacheRootPath: pigeonVar_Class!.defaultCacheRootPath as NSString,
+      supportsChunkedDownload: pigeonVar_Class!.supportsChunkedDownload,
+      supportsResumableDownload: pigeonVar_Class!.supportsResumableDownload,
     )
   }
   func toSwift() -> WireCachePlatformCapabilities {
@@ -1415,6 +2108,8 @@ struct WireCachePlatformCapabilities: Hashable, CustomStringConvertible {
       supportsLowDiskSpaceNotifications: supportsLowDiskSpaceNotifications,
       storageMechanism: storageMechanism as String,
       defaultCacheRootPath: defaultCacheRootPath as String,
+      supportsChunkedDownload: supportsChunkedDownload,
+      supportsResumableDownload: supportsResumableDownload,
     )
   }
 }
@@ -1492,6 +2187,8 @@ private class _PigeonFfiCodec {
         return (value! as! WireCacheFetchResultBridge).toSwift();
               } else if (value is WireCacheProgressEventBridge) {
         return (value! as! WireCacheProgressEventBridge).toSwift();
+              } else if (value is WireCacheIncompleteDownloadBridge) {
+        return (value! as! WireCacheIncompleteDownloadBridge).toSwift();
               } else if (value is WireCacheStatsBridge) {
         return (value! as! WireCacheStatsBridge).toSwift();
               } else if (value is WireCachePlatformCapabilitiesBridge) {
@@ -1569,6 +2266,8 @@ private class _PigeonFfiCodec {
         return WireCacheFetchResultBridge.fromSwift(value as? WireCacheFetchResult);
               } else if (value is WireCacheProgressEvent) {
         return WireCacheProgressEventBridge.fromSwift(value as? WireCacheProgressEvent);
+              } else if (value is WireCacheIncompleteDownload) {
+        return WireCacheIncompleteDownloadBridge.fromSwift(value as? WireCacheIncompleteDownload);
               } else if (value is WireCacheStats) {
         return WireCacheStatsBridge.fromSwift(value as? WireCacheStats);
               } else if (value is WireCachePlatformCapabilities) {
@@ -1890,7 +2589,7 @@ private struct CacheMessagesPigeonInteropWriter {
 
   mutating func writeWireCacheManagerConfig(_ value: WireCacheManagerConfig) {
     writeByte(CacheMessagesPigeonInteropCodec.typeList)
-    writeSize(11)
+    writeSize(20)
     writeValue(value.maxDiskCacheBytes)
     writeValue(value.maxEntries)
     writeValue(value.defaultTtlSeconds)
@@ -1902,11 +2601,20 @@ private struct CacheMessagesPigeonInteropWriter {
     writeMap(value.defaultHeaders)
     writeValue(value.respectHttpCacheHeaders)
     writeValue(value.autoTrimOnWrite)
+    writeValue(value.enableChunkedDownload)
+    writeValue(value.chunkDownloadThreads)
+    writeValue(value.minChunkedDownloadBytes)
+    writeValue(value.chunkSizeBytes)
+    writeValue(value.enableResumableDownload)
+    writeValue(value.maxChunkRetries)
+    writeValue(value.chunkRetryDelayMs)
+    writeValue(value.incompleteDownloadTtlSeconds)
+    writeValue(value.maxTotalDownloadConnections)
   }
 
   mutating func writeWireCacheRequest(_ value: WireCacheRequest) {
     writeByte(CacheMessagesPigeonInteropCodec.typeList)
-    writeSize(11)
+    writeSize(15)
     writeValue(value.url)
     writeValue(value.customKey)
     writeValue(value.tag)
@@ -1918,6 +2626,10 @@ private struct CacheMessagesPigeonInteropWriter {
     writeValue(value.pinned)
     writeValue(value.checksumAlgorithm)
     writeValue(value.expectedChecksum)
+    writeValue(value.enableChunkedDownload)
+    writeValue(value.chunkDownloadThreads)
+    writeValue(value.chunkSizeBytes)
+    writeValue(value.enableResumableDownload)
   }
 
   mutating func writeWireCacheEntry(_ value: WireCacheEntry) {
@@ -1942,16 +2654,20 @@ private struct CacheMessagesPigeonInteropWriter {
 
   mutating func writeWireCacheFetchResult(_ value: WireCacheFetchResult) {
     writeByte(CacheMessagesPigeonInteropCodec.typeList)
-    writeSize(4)
+    writeSize(8)
     writeValue(value.entry)
     writeValue(value.source)
     writeValue(value.httpStatusCode)
     writeValue(value.elapsedMs)
+    writeValue(value.usedChunkedDownload)
+    writeValue(value.resumedFromPartial)
+    writeValue(value.chunkCount)
+    writeValue(value.threadsUsed)
   }
 
   mutating func writeWireCacheProgressEvent(_ value: WireCacheProgressEvent) {
     writeByte(CacheMessagesPigeonInteropCodec.typeList)
-    writeSize(7)
+    writeSize(13)
     writeValue(value.key)
     writeValue(value.url)
     writeValue(value.state)
@@ -1959,6 +2675,27 @@ private struct CacheMessagesPigeonInteropWriter {
     writeValue(value.totalBytes)
     writeValue(value.filePath)
     writeValue(value.errorMessage)
+    writeValue(value.speedBytesPerSecond)
+    writeValue(value.activeThreads)
+    writeValue(value.completedChunks)
+    writeValue(value.totalChunks)
+    writeValue(value.isChunked)
+    writeValue(value.isResumed)
+  }
+
+  mutating func writeWireCacheIncompleteDownload(_ value: WireCacheIncompleteDownload) {
+    writeByte(CacheMessagesPigeonInteropCodec.typeList)
+    writeSize(10)
+    writeValue(value.key)
+    writeValue(value.url)
+    writeValue(value.totalBytes)
+    writeValue(value.downloadedBytes)
+    writeValue(value.totalChunks)
+    writeValue(value.completedChunks)
+    writeValue(value.eTag)
+    writeValue(value.lastModified)
+    writeValue(value.updatedAtMs)
+    writeValue(value.expiresAtMs)
   }
 
   mutating func writeWireCacheStats(_ value: WireCacheStats) {
@@ -1978,7 +2715,7 @@ private struct CacheMessagesPigeonInteropWriter {
 
   mutating func writeWireCachePlatformCapabilities(_ value: WireCachePlatformCapabilities) {
     writeByte(CacheMessagesPigeonInteropCodec.typeList)
-    writeSize(7)
+    writeSize(9)
     writeValue(value.platformName)
     writeValue(value.supportsFileSystemPaths)
     writeValue(value.supportsConditionalHttpRevalidation)
@@ -1986,6 +2723,8 @@ private struct CacheMessagesPigeonInteropWriter {
     writeValue(value.supportsLowDiskSpaceNotifications)
     writeValue(value.storageMechanism)
     writeValue(value.defaultCacheRootPath)
+    writeValue(value.supportsChunkedDownload)
+    writeValue(value.supportsResumableDownload)
   }
 
   mutating func writeCustomValue(_ value: Any, type valueType: Any.Type) -> Bool {
@@ -2034,13 +2773,18 @@ private struct CacheMessagesPigeonInteropWriter {
       writeWireCacheProgressEvent((value as! WireCacheProgressEvent))
       return true
     }
-    if valueType == WireCacheStats.self {
+    if valueType == WireCacheIncompleteDownload.self {
       writeByte(138)
+      writeWireCacheIncompleteDownload((value as! WireCacheIncompleteDownload))
+      return true
+    }
+    if valueType == WireCacheStats.self {
+      writeByte(139)
       writeWireCacheStats((value as! WireCacheStats))
       return true
     }
     if valueType == WireCachePlatformCapabilities.self {
-      writeByte(139)
+      writeByte(140)
       writeWireCachePlatformCapabilities((value as! WireCachePlatformCapabilities))
       return true
     }
@@ -2093,13 +2837,18 @@ private struct CacheMessagesPigeonInteropWriter {
       writeWireCacheProgressEvent(value)
       return true
     }
-    if let value = value as? WireCacheStats {
+    if let value = value as? WireCacheIncompleteDownload {
       writeByte(138)
+      writeWireCacheIncompleteDownload(value)
+      return true
+    }
+    if let value = value as? WireCacheStats {
+      writeByte(139)
       writeWireCacheStats(value)
       return true
     }
     if let value = value as? WireCachePlatformCapabilities {
-      writeByte(139)
+      writeByte(140)
       writeWireCachePlatformCapabilities(value)
       return true
     }
@@ -2338,7 +3087,16 @@ private struct CacheMessagesPigeonInteropReader {
       readTimeoutMs: read(Int64.self),
       defaultHeaders: read([String: String].self),
       respectHttpCacheHeaders: read(Bool.self),
-      autoTrimOnWrite: read(Bool.self)
+      autoTrimOnWrite: read(Bool.self),
+      enableChunkedDownload: read(Bool.self),
+      chunkDownloadThreads: read(Int64.self),
+      minChunkedDownloadBytes: read(Int64.self),
+      chunkSizeBytes: read(Int64.self),
+      enableResumableDownload: read(Bool.self),
+      maxChunkRetries: read(Int64.self),
+      chunkRetryDelayMs: read(Int64.self),
+      incompleteDownloadTtlSeconds: read(Int64.self),
+      maxTotalDownloadConnections: read(Int64.self)
     )
   }
 
@@ -2355,7 +3113,11 @@ private struct CacheMessagesPigeonInteropReader {
       fallbackToCacheOnError: read(Bool.self),
       pinned: read(Bool.self),
       checksumAlgorithm: read(WireCacheChecksumAlgorithm.self),
-      expectedChecksum: read(String?.self)
+      expectedChecksum: read(String?.self),
+      enableChunkedDownload: read(Bool?.self),
+      chunkDownloadThreads: read(Int64?.self),
+      chunkSizeBytes: read(Int64?.self),
+      enableResumableDownload: read(Bool?.self)
     )
   }
 
@@ -2386,7 +3148,11 @@ private struct CacheMessagesPigeonInteropReader {
       entry: read(WireCacheEntry?.self),
       source: read(WireCacheResultSource.self),
       httpStatusCode: read(Int64?.self),
-      elapsedMs: read(Int64.self)
+      elapsedMs: read(Int64.self),
+      usedChunkedDownload: read(Bool.self),
+      resumedFromPartial: read(Bool.self),
+      chunkCount: read(Int64.self),
+      threadsUsed: read(Int64.self)
     )
   }
 
@@ -2399,7 +3165,29 @@ private struct CacheMessagesPigeonInteropReader {
       bytesReceived: read(Int64.self),
       totalBytes: read(Int64.self),
       filePath: read(String?.self),
-      errorMessage: read(String?.self)
+      errorMessage: read(String?.self),
+      speedBytesPerSecond: read(Int64.self),
+      activeThreads: read(Int64.self),
+      completedChunks: read(Int64.self),
+      totalChunks: read(Int64.self),
+      isChunked: read(Bool.self),
+      isResumed: read(Bool.self)
+    )
+  }
+
+  mutating func readWireCacheIncompleteDownload() -> WireCacheIncompleteDownload {
+    readListHeader()
+    return WireCacheIncompleteDownload(
+      key: read(String.self),
+      url: read(String.self),
+      totalBytes: read(Int64.self),
+      downloadedBytes: read(Int64.self),
+      totalChunks: read(Int64.self),
+      completedChunks: read(Int64.self),
+      eTag: read(String?.self),
+      lastModified: read(String?.self),
+      updatedAtMs: read(Int64.self),
+      expiresAtMs: read(Int64.self)
     )
   }
 
@@ -2428,7 +3216,9 @@ private struct CacheMessagesPigeonInteropReader {
       supportsNativeCryptoHash: read(Bool.self),
       supportsLowDiskSpaceNotifications: read(Bool.self),
       storageMechanism: read(String.self),
-      defaultCacheRootPath: read(String.self)
+      defaultCacheRootPath: read(String.self),
+      supportsChunkedDownload: read(Bool.self),
+      supportsResumableDownload: read(Bool.self)
     )
   }
 
@@ -2457,8 +3247,10 @@ private struct CacheMessagesPigeonInteropReader {
     case 137:
       return readWireCacheProgressEvent()
     case 138:
-      return readWireCacheStats()
+      return readWireCacheIncompleteDownload()
     case 139:
+      return readWireCacheStats()
+    case 140:
       return readWireCachePlatformCapabilities()
     default:
       preconditionFailure("Unsupported type: \(type)")
@@ -2537,25 +3329,223 @@ class CacheHostApiInstanceTracker {
   /// Guards the registrations, which Native Interop calls can read from any thread.
   static let lock = NSLock()
 }
+/// 原生宿主端提供的 Pigeon HostApi 接口。
+///
+/// Pigeon HostApi exposed by native platform plugins.
+///
 /// Generated protocol from Pigeon that represents a handler of messages from Flutter.
 protocol CacheHostApi: AnyObject {
+  /// 应用全局缓存配置。
+  ///
+  /// Applies global cache manager configuration.
+  ///
+  /// 参数 / Parameters:
+  /// - [config]: 全局配置消息 / Wire configuration payload.
   func configure(config: WireCacheManagerConfig) async throws
+  /// 拉取或命中缓存文件。
+  ///
+  /// Downloads or resolves a cached file.
+  ///
+  /// 参数 / Parameters:
+  /// - [request]: 下载请求消息 / Wire request payload.
+  ///
+  /// 返回 / Returns:
+  /// 下载或缓存命中结果 / Resolved [WireCacheFetchResult].
   func downloadFile(request: WireCacheRequest) async throws -> WireCacheFetchResult
+  /// 并发预取多个请求。
+  ///
+  /// Prefetches multiple requests concurrently.
+  ///
+  /// 参数 / Parameters:
+  /// - [requests]: 请求列表 / List of wire requests.
+  ///
+  /// 返回 / Returns:
+  /// 预取成功的缓存条目列表 / List of resolved [WireCacheEntry] items.
   func prefetchAll(requests: [WireCacheRequest]) async throws -> [WireCacheEntry]
-  func cancelDownload(keyOrUrl: String) throws -> Bool
+  /// 同步触发取消指定下载任务（可选异步清理临时断点文件）。
+  ///
+  /// Synchronously signals cancellation for an active download and optionally cleans up partial files.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+  /// - [deletePartial]: 是否删除临时断点文件 / Whether to delete partial checkpoint files.
+  ///
+  /// 返回 / Returns:
+  /// 若找到活跃任务则返回 `true` / `true` if an active download was found.
+  func cancelDownload(keyOrUrl: String, deletePartial: Bool) throws -> Bool
+  /// 同步触发暂停指定下载任务，断点持久化在后台下载线程收尾完成。
+  ///
+  /// Synchronously signals pause for an active download; checkpoint flush completes on the worker thread.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+  ///
+  /// 返回 / Returns:
+  /// 若找到活跃任务则返回 `true` / `true` if an active download was found.
+  func pauseDownload(keyOrUrl: String) throws -> Bool
+  /// 列出所有有效（未过期）的未完成断点下载记录。
+  ///
+  /// Lists all valid (non-expired) incomplete download checkpoints.
+  ///
+  /// 返回 / Returns:
+  /// 按 `updatedAtMs` 倒序排列的断点列表 / List of [WireCacheIncompleteDownload] checkpoints.
+  func listIncompleteDownloads() async throws -> [WireCacheIncompleteDownload]
+  /// 清理所有非进行中的未完成断点临时文件与元数据。
+  ///
+  /// Clears all non-active incomplete download files and metadata.
+  ///
+  /// 返回 / Returns:
+  /// 被清理的断点条目数 / Number of removed checkpoints.
+  func clearIncompleteDownloads() async throws -> Int64
+  /// 从本地缓存查询条目（不发起网络请求）。
+  ///
+  /// Looks up a cached entry locally without network access.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  ///
+  /// 返回 / Returns:
+  /// 匹配的缓存条目或 `null` / Matching [WireCacheEntry] or `null`.
   func getFileFromCache(keyOrUrl: String, ignoreExpired: Bool) async throws -> WireCacheEntry?
+  /// 读取已缓存文件的原始字节。
+  ///
+  /// Reads raw bytes of a cached file.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  ///
+  /// 返回 / Returns:
+  /// 字节数组或 `null` / Raw bytes or `null`.
   func readCacheBytes(keyOrUrl: String, ignoreExpired: Bool) async throws -> [UInt8]?
+  /// 判断指定键是否存在有效缓存。
+  ///
+  /// Checks if a valid cached entry exists for [keyOrUrl].
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  ///
+  /// 返回 / Returns:
+  /// 存在返回 `true`，否则返回 `false` / `true` if present; otherwise `false`.
   func containsKey(keyOrUrl: String, ignoreExpired: Bool) async throws -> Bool
+  /// 将内存字节写入缓存。
+  ///
+  /// Stores in-memory bytes into the cache.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 缓存键 / Cache key.
+  /// - [bytes]: 字节内容 / Byte payload.
+  /// - [url]: 可选源 URL / Optional source URL.
+  /// - [fileExtension]: 可选扩展名 / Optional file extension.
+  /// - [mimeType]: 可选 MIME 类型 / Optional MIME type.
+  /// - [tag]: 可选标签 / Optional category tag.
+  /// - [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+  /// - [pinned]: 是否置顶 / Whether pinned.
+  ///
+  /// 返回 / Returns:
+  /// 写入后的缓存条目 / Newly stored [WireCacheEntry].
   func putBytes(key: String, bytes: [UInt8], url: String?, fileExtension: String?, mimeType: String?, tag: String?, ttlSeconds: Int64?, pinned: Bool) async throws -> WireCacheEntry
+  /// 将本地文件复制到缓存。
+  ///
+  /// Copies a local file into the cache.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 缓存键 / Cache key.
+  /// - [sourceFilePath]: 本地源文件路径 / Source file path.
+  /// - [url]: 可选源 URL / Optional source URL.
+  /// - [fileExtension]: 可选扩展名 / Optional file extension.
+  /// - [mimeType]: 可选 MIME 类型 / Optional MIME type.
+  /// - [tag]: 可选标签 / Optional category tag.
+  /// - [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+  /// - [pinned]: 是否置顶 / Whether pinned.
+  ///
+  /// 返回 / Returns:
+  /// 导入后的缓存条目 / Stored [WireCacheEntry].
   func putFile(key: String, sourceFilePath: String, url: String?, fileExtension: String?, mimeType: String?, tag: String?, ttlSeconds: Int64?, pinned: Bool) async throws -> WireCacheEntry
+  /// 设置或清除条目置顶标志。
+  ///
+  /// Sets or clears the pinned flag on a cached entry.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// - [pinned]: 目标置顶状态 / Desired pinned state.
+  ///
+  /// 返回 / Returns:
+  /// 更新成功返回 `true` / `true` if updated.
   func setPinned(keyOrUrl: String, pinned: Bool) async throws -> Bool
+  /// 删除单个缓存文件及其元数据。
+  ///
+  /// Removes a single cached file and its metadata.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  ///
+  /// 返回 / Returns:
+  /// 删除成功返回 `true` / `true` if removed.
   func removeFile(keyOrUrl: String) async throws -> Bool
+  /// 删除指定标签下的所有缓存条目。
+  ///
+  /// Removes all cached entries with the given [tag].
+  ///
+  /// 参数 / Parameters:
+  /// - [tag]: 分组标签 / Category tag.
+  ///
+  /// 返回 / Returns:
+  /// 删除的条目数量 / Number of removed entries.
   func removeByTag(tag: String) async throws -> Int64
+  /// 清理所有已过期缓存条目与过期未完成断点。
+  ///
+  /// Purges all expired cache entries and expired incomplete checkpoints.
+  ///
+  /// 返回 / Returns:
+  /// 清理的缓存条目数量 / Number of removed cache entries.
   func removeExpired() async throws -> Int64
+  /// 裁剪缓存至不超过 [maxBytes]。
+  ///
+  /// Trims the cache to at most [maxBytes].
+  ///
+  /// 参数 / Parameters:
+  /// - [maxBytes]: 目标最大字节数 / Target maximum byte count.
+  ///
+  /// 返回 / Returns:
+  /// 被淘汰的条目数 / Number of evicted entries.
   func trimToSize(maxBytes: Int64) async throws -> Int64
+  /// 清空缓存条目。
+  ///
+  /// Clears cached entries.
+  ///
+  /// 参数 / Parameters:
+  /// - [includePinned]: 是否同时清理置顶条目 / Whether to include pinned entries.
+  ///
+  /// 返回 / Returns:
+  /// 被清理的条目数 / Number of cleared entries.
   func clearAll(includePinned: Bool) async throws -> Int64
+  /// 列出缓存索引中的条目。
+  ///
+  /// Lists tracked cache entries.
+  ///
+  /// 参数 / Parameters:
+  /// - [tag]: 可选标签过滤 / Optional tag filter.
+  /// - [includeExpired]: 是否包含过期条目 / Whether to include expired entries.
+  ///
+  /// 返回 / Returns:
+  /// 匹配的条目列表 / List of matching [WireCacheEntry] records.
   func listEntries(tag: String?, includeExpired: Bool) async throws -> [WireCacheEntry]
+  /// 获取缓存统计信息。
+  ///
+  /// Retrieves live cache statistics.
+  ///
+  /// 返回 / Returns:
+  /// 统计信息消息 / [WireCacheStats] snapshot.
   func getStats() async throws -> WireCacheStats
+  /// 获取宿主平台缓存能力。
+  ///
+  /// Retrieves host platform capabilities.
+  ///
+  /// 返回 / Returns:
+  /// 平台能力消息 / [WireCachePlatformCapabilities] snapshot.
   func getCapabilities() throws -> WireCachePlatformCapabilities
 }
 
@@ -2685,6 +3675,12 @@ protocol CacheHostApi: AnyObject {
   @objc static func pigeonEngineKey(of instance: CacheHostApiSetup) -> Int64 {
     return instance.engineKey
   }
+  /// 应用全局缓存配置。
+  ///
+  /// Applies global cache manager configuration.
+  ///
+  /// 参数 / Parameters:
+  /// - [config]: 全局配置消息 / Wire configuration payload.
   // swift-format-ignore: AlwaysUseLowerCamelCase
   @objc func configure(pigeonVar_args: NSData, wrappedError: PigeonError) async {
     do {
@@ -2705,6 +3701,15 @@ protocol CacheHostApi: AnyObject {
     }
     return
   }
+  /// 拉取或命中缓存文件。
+  ///
+  /// Downloads or resolves a cached file.
+  ///
+  /// 参数 / Parameters:
+  /// - [request]: 下载请求消息 / Wire request payload.
+  ///
+  /// 返回 / Returns:
+  /// 下载或缓存命中结果 / Resolved [WireCacheFetchResult].
   // swift-format-ignore: AlwaysUseLowerCamelCase
   @objc func downloadFile(pigeonVar_args: NSData, wrappedError: PigeonError) async -> NSData? {
     do {
@@ -2725,6 +3730,15 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 并发预取多个请求。
+  ///
+  /// Prefetches multiple requests concurrently.
+  ///
+  /// 参数 / Parameters:
+  /// - [requests]: 请求列表 / List of wire requests.
+  ///
+  /// 返回 / Returns:
+  /// 预取成功的缓存条目列表 / List of resolved [WireCacheEntry] items.
   // swift-format-ignore: AlwaysUseLowerCamelCase
   @objc func prefetchAll(pigeonVar_args: NSData, wrappedError: PigeonError) async -> NSData? {
     do {
@@ -2745,10 +3759,20 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
-  @objc func cancelDownload(keyOrUrl keyOrUrlArg: NSString, wrappedError: PigeonError) -> NSNumber? {
+  /// 同步触发取消指定下载任务（可选异步清理临时断点文件）。
+  ///
+  /// Synchronously signals cancellation for an active download and optionally cleans up partial files.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+  /// - [deletePartial]: 是否删除临时断点文件 / Whether to delete partial checkpoint files.
+  ///
+  /// 返回 / Returns:
+  /// 若找到活跃任务则返回 `true` / `true` if an active download was found.
+  @objc func cancelDownload(keyOrUrl keyOrUrlArg: NSString, deletePartial deletePartialArg: Bool, wrappedError: PigeonError) -> NSNumber? {
     do {
       let activeApi = try resolveApi()
-      let res: Bool = try activeApi.cancelDownload(keyOrUrl: keyOrUrlArg as String)
+      let res: Bool = try activeApi.cancelDownload(keyOrUrl: keyOrUrlArg as String, deletePartial: deletePartialArg)
       return NSNumber(value: res)
     } catch let error as PigeonError {
       wrappedError.code = error.code
@@ -2761,6 +3785,85 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 同步触发暂停指定下载任务，断点持久化在后台下载线程收尾完成。
+  ///
+  /// Synchronously signals pause for an active download; checkpoint flush completes on the worker thread.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+  ///
+  /// 返回 / Returns:
+  /// 若找到活跃任务则返回 `true` / `true` if an active download was found.
+  @objc func pauseDownload(keyOrUrl keyOrUrlArg: NSString, wrappedError: PigeonError) -> NSNumber? {
+    do {
+      let activeApi = try resolveApi()
+      let res: Bool = try activeApi.pauseDownload(keyOrUrl: keyOrUrlArg as String)
+      return NSNumber(value: res)
+    } catch let error as PigeonError {
+      wrappedError.code = error.code
+      wrappedError.message = error.message
+      wrappedError.details = error.details
+    } catch let error {
+      wrappedError.code = "\(error)"
+      wrappedError.message = "\(Swift.type(of: error))"
+      wrappedError.details = "Stacktrace: \(Thread.callStackSymbols)"
+    }
+    return nil
+  }
+  /// 列出所有有效（未过期）的未完成断点下载记录。
+  ///
+  /// Lists all valid (non-expired) incomplete download checkpoints.
+  ///
+  /// 返回 / Returns:
+  /// 按 `updatedAtMs` 倒序排列的断点列表 / List of [WireCacheIncompleteDownload] checkpoints.
+  @objc func listIncompleteDownloads(wrappedError: PigeonError) async -> NSData? {
+    do {
+      let activeApi = try resolveApi()
+      let res: [WireCacheIncompleteDownload] = try await activeApi.listIncompleteDownloads()
+      return CacheMessagesPigeonInteropCodec.encode { $0.writeList(res) }
+    } catch let error as PigeonError {
+      wrappedError.code = error.code
+      wrappedError.message = error.message
+      wrappedError.details = error.details
+    } catch let error {
+      wrappedError.code = "\(error)"
+      wrappedError.message = "\(Swift.type(of: error))"
+      wrappedError.details = "Stacktrace: \(Thread.callStackSymbols)"
+    }
+    return nil
+  }
+  /// 清理所有非进行中的未完成断点临时文件与元数据。
+  ///
+  /// Clears all non-active incomplete download files and metadata.
+  ///
+  /// 返回 / Returns:
+  /// 被清理的断点条目数 / Number of removed checkpoints.
+  @objc func clearIncompleteDownloads(wrappedError: PigeonError) async -> NSNumber? {
+    do {
+      let activeApi = try resolveApi()
+      let res: Int64 = try await activeApi.clearIncompleteDownloads()
+      return NSNumber(value: res)
+    } catch let error as PigeonError {
+      wrappedError.code = error.code
+      wrappedError.message = error.message
+      wrappedError.details = error.details
+    } catch let error {
+      wrappedError.code = "\(error)"
+      wrappedError.message = "\(Swift.type(of: error))"
+      wrappedError.details = "Stacktrace: \(Thread.callStackSymbols)"
+    }
+    return nil
+  }
+  /// 从本地缓存查询条目（不发起网络请求）。
+  ///
+  /// Looks up a cached entry locally without network access.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  ///
+  /// 返回 / Returns:
+  /// 匹配的缓存条目或 `null` / Matching [WireCacheEntry] or `null`.
   @objc func getFileFromCache(keyOrUrl keyOrUrlArg: NSString, ignoreExpired ignoreExpiredArg: Bool, wrappedError: PigeonError) async -> NSData? {
     do {
       let activeApi = try resolveApi()
@@ -2777,6 +3880,16 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 读取已缓存文件的原始字节。
+  ///
+  /// Reads raw bytes of a cached file.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  ///
+  /// 返回 / Returns:
+  /// 字节数组或 `null` / Raw bytes or `null`.
   @objc func readCacheBytes(keyOrUrl keyOrUrlArg: NSString, ignoreExpired ignoreExpiredArg: Bool, wrappedError: PigeonError) async -> NSData? {
     do {
       let activeApi = try resolveApi()
@@ -2793,6 +3906,16 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 判断指定键是否存在有效缓存。
+  ///
+  /// Checks if a valid cached entry exists for [keyOrUrl].
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// - [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  ///
+  /// 返回 / Returns:
+  /// 存在返回 `true`，否则返回 `false` / `true` if present; otherwise `false`.
   @objc func containsKey(keyOrUrl keyOrUrlArg: NSString, ignoreExpired ignoreExpiredArg: Bool, wrappedError: PigeonError) async -> NSNumber? {
     do {
       let activeApi = try resolveApi()
@@ -2809,6 +3932,22 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 将内存字节写入缓存。
+  ///
+  /// Stores in-memory bytes into the cache.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 缓存键 / Cache key.
+  /// - [bytes]: 字节内容 / Byte payload.
+  /// - [url]: 可选源 URL / Optional source URL.
+  /// - [fileExtension]: 可选扩展名 / Optional file extension.
+  /// - [mimeType]: 可选 MIME 类型 / Optional MIME type.
+  /// - [tag]: 可选标签 / Optional category tag.
+  /// - [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+  /// - [pinned]: 是否置顶 / Whether pinned.
+  ///
+  /// 返回 / Returns:
+  /// 写入后的缓存条目 / Newly stored [WireCacheEntry].
   @objc func putBytes(key keyArg: NSString, bytes bytesArg: NSData, url urlArg: NSString?, fileExtension fileExtensionArg: NSString?, mimeType mimeTypeArg: NSString?, tag tagArg: NSString?, ttlSeconds ttlSecondsArg: NSNumber?, pinned pinnedArg: Bool, wrappedError: PigeonError) async -> NSData? {
     do {
       let activeApi = try resolveApi()
@@ -2825,6 +3964,22 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 将本地文件复制到缓存。
+  ///
+  /// Copies a local file into the cache.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 缓存键 / Cache key.
+  /// - [sourceFilePath]: 本地源文件路径 / Source file path.
+  /// - [url]: 可选源 URL / Optional source URL.
+  /// - [fileExtension]: 可选扩展名 / Optional file extension.
+  /// - [mimeType]: 可选 MIME 类型 / Optional MIME type.
+  /// - [tag]: 可选标签 / Optional category tag.
+  /// - [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+  /// - [pinned]: 是否置顶 / Whether pinned.
+  ///
+  /// 返回 / Returns:
+  /// 导入后的缓存条目 / Stored [WireCacheEntry].
   @objc func putFile(key keyArg: NSString, sourceFilePath sourceFilePathArg: NSString, url urlArg: NSString?, fileExtension fileExtensionArg: NSString?, mimeType mimeTypeArg: NSString?, tag tagArg: NSString?, ttlSeconds ttlSecondsArg: NSNumber?, pinned pinnedArg: Bool, wrappedError: PigeonError) async -> NSData? {
     do {
       let activeApi = try resolveApi()
@@ -2841,6 +3996,16 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 设置或清除条目置顶标志。
+  ///
+  /// Sets or clears the pinned flag on a cached entry.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// - [pinned]: 目标置顶状态 / Desired pinned state.
+  ///
+  /// 返回 / Returns:
+  /// 更新成功返回 `true` / `true` if updated.
   @objc func setPinned(keyOrUrl keyOrUrlArg: NSString, pinned pinnedArg: Bool, wrappedError: PigeonError) async -> NSNumber? {
     do {
       let activeApi = try resolveApi()
@@ -2857,6 +4022,15 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 删除单个缓存文件及其元数据。
+  ///
+  /// Removes a single cached file and its metadata.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  ///
+  /// 返回 / Returns:
+  /// 删除成功返回 `true` / `true` if removed.
   @objc func removeFile(keyOrUrl keyOrUrlArg: NSString, wrappedError: PigeonError) async -> NSNumber? {
     do {
       let activeApi = try resolveApi()
@@ -2873,6 +4047,15 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 删除指定标签下的所有缓存条目。
+  ///
+  /// Removes all cached entries with the given [tag].
+  ///
+  /// 参数 / Parameters:
+  /// - [tag]: 分组标签 / Category tag.
+  ///
+  /// 返回 / Returns:
+  /// 删除的条目数量 / Number of removed entries.
   @objc func removeByTag(tag tagArg: NSString, wrappedError: PigeonError) async -> NSNumber? {
     do {
       let activeApi = try resolveApi()
@@ -2889,6 +4072,12 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 清理所有已过期缓存条目与过期未完成断点。
+  ///
+  /// Purges all expired cache entries and expired incomplete checkpoints.
+  ///
+  /// 返回 / Returns:
+  /// 清理的缓存条目数量 / Number of removed cache entries.
   @objc func removeExpired(wrappedError: PigeonError) async -> NSNumber? {
     do {
       let activeApi = try resolveApi()
@@ -2905,6 +4094,15 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 裁剪缓存至不超过 [maxBytes]。
+  ///
+  /// Trims the cache to at most [maxBytes].
+  ///
+  /// 参数 / Parameters:
+  /// - [maxBytes]: 目标最大字节数 / Target maximum byte count.
+  ///
+  /// 返回 / Returns:
+  /// 被淘汰的条目数 / Number of evicted entries.
   @objc func trimToSize(maxBytes maxBytesArg: Int64, wrappedError: PigeonError) async -> NSNumber? {
     do {
       let activeApi = try resolveApi()
@@ -2921,6 +4119,15 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 清空缓存条目。
+  ///
+  /// Clears cached entries.
+  ///
+  /// 参数 / Parameters:
+  /// - [includePinned]: 是否同时清理置顶条目 / Whether to include pinned entries.
+  ///
+  /// 返回 / Returns:
+  /// 被清理的条目数 / Number of cleared entries.
   @objc func clearAll(includePinned includePinnedArg: Bool, wrappedError: PigeonError) async -> NSNumber? {
     do {
       let activeApi = try resolveApi()
@@ -2937,6 +4144,16 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 列出缓存索引中的条目。
+  ///
+  /// Lists tracked cache entries.
+  ///
+  /// 参数 / Parameters:
+  /// - [tag]: 可选标签过滤 / Optional tag filter.
+  /// - [includeExpired]: 是否包含过期条目 / Whether to include expired entries.
+  ///
+  /// 返回 / Returns:
+  /// 匹配的条目列表 / List of matching [WireCacheEntry] records.
   @objc func listEntries(tag tagArg: NSString?, includeExpired includeExpiredArg: Bool, wrappedError: PigeonError) async -> NSData? {
     do {
       let activeApi = try resolveApi()
@@ -2953,6 +4170,12 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 获取缓存统计信息。
+  ///
+  /// Retrieves live cache statistics.
+  ///
+  /// 返回 / Returns:
+  /// 统计信息消息 / [WireCacheStats] snapshot.
   @objc func getStats(wrappedError: PigeonError) async -> NSData? {
     do {
       let activeApi = try resolveApi()
@@ -2969,6 +4192,12 @@ protocol CacheHostApi: AnyObject {
     }
     return nil
   }
+  /// 获取宿主平台缓存能力。
+  ///
+  /// Retrieves host platform capabilities.
+  ///
+  /// 返回 / Returns:
+  /// 平台能力消息 / [WireCachePlatformCapabilities] snapshot.
   @objc func getCapabilities(wrappedError: PigeonError) -> NSData? {
     do {
       let activeApi = try resolveApi()
@@ -2987,8 +4216,18 @@ protocol CacheHostApi: AnyObject {
   }
 }
 
+/// 原生端向 Dart 端推送实时进度的 Pigeon FlutterApi 接口。
+///
+/// Pigeon FlutterApi invoked by native hosts to emit real-time progress events to Dart.
+///
 /// Generated protocol from Pigeon that represents Flutter messages that can be called from Swift.
 @objc protocol CacheProgressFlutterApiBridge {
+  /// 推送一条实时下载进度或生命周期事件。
+  ///
+  /// Emits a real-time download progress or lifecycle event.
+  ///
+  /// 参数 / Parameters:
+  /// - [event]: 进度事件消息 / Wire progress event payload.
   // swift-format-ignore: AlwaysUseLowerCamelCase
   @objc func onProgress(pigeonVar_args: NSData, error: PigeonError) async
 }
@@ -3085,6 +4324,12 @@ class CacheProgressFlutterApi {
     self.affinityKey = affinityKey
   }
 
+  /// 推送一条实时下载进度或生命周期事件。
+  ///
+  /// Emits a real-time download progress or lifecycle event.
+  ///
+  /// 参数 / Parameters:
+  /// - [event]: 进度事件消息 / Wire progress event payload.
   func onProgress(event eventArg: WireCacheProgressEvent) async throws {
     let error = PigeonError()
     await api.onProgress(pigeonVar_args: CacheMessagesPigeonInteropCodec.encode { $0.writeByte(CacheMessagesPigeonInteropCodec.typeList); $0.writeSize(1); $0.writeValue(eventArg) }, error: error)

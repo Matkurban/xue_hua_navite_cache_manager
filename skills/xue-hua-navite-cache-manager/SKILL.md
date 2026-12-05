@@ -1,22 +1,22 @@
 ---
 name: xue-hua-navite-cache-manager
-description: Use when the user is working with xue_hua_navite_cache_manager APIs to display cached network images (CachedNetworkImage, CachedNetworkImageProvider), implement cross-platform network file caching, conditional HTTP 304 ETag/Last-Modified revalidation, 10,000+ entry LRU/LFU/FIFO/TTL disk eviction, MD5/SHA-256 checksum verification, tag-based cache invalidation, and real-time download progress tracking across Android, iOS, macOS, Windows, Linux, and Web.
+description: Use when the user is working with xue_hua_navite_cache_manager APIs to display cached network images (CachedNetworkImage, CachedNetworkImageProvider), implement cross-platform multi-threaded chunked & resumable downloads (pauseDownload, resumeDownload, listIncompleteDownloads, clearIncompleteDownloads), conditional HTTP 304 ETag/Last-Modified revalidation, 10,000+ entry LRU/LFU/FIFO/TTL disk eviction, MD5/SHA-256 checksum verification, tag-based cache invalidation, and real-time download speed/chunk progress tracking across Android, iOS, macOS, Windows, Linux, and Web.
 ---
 # xue-hua-navite-cache-manager
 
-Provide idiomatic integration patterns, zero-jank image rendering guidelines, platform setup rules, and best practices for the `xue_hua_navite_cache_manager` Flutter plugin (`v1.3.0+`) across Android, iOS, macOS, Windows, Linux, and Web.
+Provide idiomatic integration patterns, multi-threaded chunked & resumable download workflows, zero-jank image rendering guidelines, platform setup rules, and best practices for the `xue_hua_navite_cache_manager` Flutter plugin (`v1.4.0+`) across Android, iOS, macOS, Windows, Linux, and Web.
 
 ## When to Use
 
 - Displaying and caching network images with zero UI jank (`CachedNetworkImage`, `CachedNetworkImageProvider`)
 - Downsampling high-resolution images in the C++ codec (`memCacheWidth`, `memCacheHeight`, `maxWidth`, `maxHeight`)
-- Configuring global disk cache quotas, high-volume entry limits (`maxEntries = 20000` for 10,000+ entries), eviction policies (`LRU`, `LFU`, `FIFO`, `ttlOnly`), HTTP timeouts, and default headers (`CacheManagerConfig`)
-- Fetching and caching remote images, audio, video, PDFs, or arbitrary files (`downloadFile`, `getSingleFile`, `prefetch`, `prefetchAll`, `cancelDownload`)
-- Validating downloaded files with native `MD5` or `SHA-256` checksums (`CacheChecksumAlgorithm`)
+- Configuring global disk cache quotas, chunked download concurrency (`enableChunkedDownload`, `chunkDownloadThreads`, `minChunkedDownloadBytes`, `chunkSizeBytes`, `maxTotalDownloadConnections`), resumable checkpoints (`enableResumableDownload`, `incompleteDownloadTtlSeconds`), eviction policies (`LRU`, `LFU`, `FIFO`, `ttlOnly`), HTTP timeouts, and default headers (`CacheManagerConfig`)
+- Fetching and caching remote images, audio, video, PDFs, or large files with pause/resume/cancel lifecycle controls (`downloadFile`, `getSingleFile`, `prefetch`, `prefetchAll`, `pauseDownload`, `resumeDownload`, `cancelDownload`, `listIncompleteDownloads`, `clearIncompleteDownloads`)
+- Validating downloaded files with native streaming `MD5` or `SHA-256` checksums (`CacheChecksumAlgorithm`)
 - Storing in-memory bytes or existing local files directly into the managed cache (`putBytes`, `putFile`)
 - Querying cached entries offline without triggering network requests (`getFileFromCache`, `readCacheBytes`, `containsKey`)
 - Protecting critical assets from quota eviction (`setPinned`) or purging entries by tag, expiration, or byte limit (`removeFile`, `removeByTag`, `removeExpired`, `trimToSize`, `clearAll`)
-- Inspecting live cache telemetry and platform storage capabilities (`getStats`, `listEntries`, `getCapabilities`, `progressStream`, `watchProgress`)
+- Inspecting live cache telemetry, transfer speed, chunk/thread progress, and platform storage capabilities (`getStats`, `listEntries`, `getCapabilities`, `progressStream`, `watchProgress`)
 
 ## Guidelines
 

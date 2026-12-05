@@ -4,8 +4,20 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
 
+/// 直接在 Flutter Engine IO 线程中通过 [filePath] 零拷贝加载图像到 [ui.ImmutableBuffer]，
+/// 避免大体积图像字节数组跨越 FFI/JNI/平台通道复制。
+///
 /// Loads an image file directly from [filePath] into an [ui.ImmutableBuffer]
 /// on the Engine IO thread without copying large byte arrays across FFI/JNI/channels.
+///
+/// 参数 / Parameters:
+/// - [filePath]: 本地缓存图像文件的绝对路径 / Absolute local path to the cached image file.
+/// - [decode]: Flutter 图像解码回调 / Flutter image decoder callback.
+/// - [maxWidth]: 可选目标最大宽度（像素）/ Optional target maximum width in pixels.
+/// - [maxHeight]: 可选目标最大高度（像素）/ Optional target maximum height in pixels.
+///
+/// 返回 / Returns:
+/// 解码后的 [ui.Codec] 句柄 / Decoded [ui.Codec] handle.
 Future<ui.Codec> loadFileImageCodec(
   String filePath,
   ImageDecoderCallback decode, {
@@ -48,7 +60,18 @@ Future<ui.Codec> loadFileImageCodec(
   );
 }
 
+/// 将原始字节数组 [bytes] 解码为 [ui.Codec]，并支持可选目标缩放尺寸。
+///
 /// Decodes raw [bytes] into a [ui.Codec] with optional target dimensions.
+///
+/// 参数 / Parameters:
+/// - [bytes]: 图像原始字节数据 / Raw encoded image bytes.
+/// - [decode]: Flutter 图像解码回调 / Flutter image decoder callback.
+/// - [maxWidth]: 可选目标最大宽度（像素）/ Optional target maximum width in pixels.
+/// - [maxHeight]: 可选目标最大高度（像素）/ Optional target maximum height in pixels.
+///
+/// 返回 / Returns:
+/// 解码后的 [ui.Codec] 句柄 / Decoded [ui.Codec] handle.
 Future<ui.Codec> decodeImageBytes(
   Uint8List bytes,
   ImageDecoderCallback decode, {

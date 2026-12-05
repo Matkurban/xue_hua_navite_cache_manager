@@ -7,8 +7,8 @@ import 'package:xue_hua_navite_cache_manager/xue_hua_navite_cache_manager.dart';
 import '../constants/workbench_presets.dart';
 import '../controllers/cache_workbench_controller.dart';
 
-/// Tab 1: Network file download, preset selection, checksum validation, and
-/// last fetch result inspection.
+/// Tab 1: Network file download, preset selection, chunked pause/resume
+/// controls, checksum validation, and incomplete checkpoint management.
 class DownloadTab extends StatelessWidget {
   const DownloadTab({super.key, required this.controller});
 
@@ -155,6 +155,18 @@ class DownloadTab extends StatelessWidget {
                           label: const Text('Fetch / Cache File'),
                         ),
                         OutlinedButton.icon(
+                          onPressed: controller.handlePauseInFlight,
+                          icon: const Icon(Icons.pause_circle_outline),
+                          label: const Text('Pause'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: busy
+                              ? null
+                              : () => controller.handleResumeDownload(),
+                          icon: const Icon(Icons.play_circle_outline),
+                          label: const Text('Resume'),
+                        ),
+                        OutlinedButton.icon(
                           onPressed: busy
                               ? null
                               : controller.handlePrefetchBatch,
@@ -173,6 +185,86 @@ class DownloadTab extends StatelessWidget {
               ],
             ),
           ),
+        ),
+        SignalBuilder(
+          builder: (BuildContext context) {
+            final List<CacheIncompleteDownload> incomplete =
+                controller.incompleteDownloads.value;
+            if (incomplete.isEmpty) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              'Incomplete Resumable Downloads (${incomplete.length})',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed:
+                                controller.handleClearIncompleteDownloads,
+                            icon: const Icon(Icons.delete_sweep_outlined),
+                            label: const Text('Clear All'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      ...incomplete.map((CacheIncompleteDownload item) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Text(
+                                      item.url,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  FilledButton.tonalIcon(
+                                    onPressed: controller.isBusy.value
+                                        ? null
+                                        : () => controller
+                                              .handleResumeDownload(item),
+                                    icon: const Icon(Icons.play_arrow, size: 16),
+                                    label: const Text('Resume'),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              LinearProgressIndicator(value: item.progress),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${formatByteSize(item.downloadedBytes)} / ${formatByteSize(item.totalBytes)} • '
+                                'Chunks ${item.completedChunks}/${item.totalChunks}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
         ),
         SignalBuilder(
           builder: (BuildContext context) {
@@ -198,6 +290,9 @@ class DownloadTab extends StatelessWidget {
                       Text('Local Path / URI: ${res.entry.filePath}'),
                       Text(
                         'Size: ${formatByteSize(res.entry.sizeBytes)} • Elapsed: ${res.elapsedMs} ms • HTTP: ${res.httpStatusCode ?? "N/A (Cache Hit)"}',
+                      ),
+                      Text(
+                        'Chunked: ${res.usedChunkedDownload} • Resumed: ${res.resumedFromPartial} • Chunks: ${res.chunkCount} • Threads: ${res.threadsUsed}',
                       ),
                       Text(
                         'MIME: ${res.entry.mimeType ?? "unknown"} • Hits: ${res.entry.hitCount} • Pinned: ${res.entry.pinned}',

@@ -384,23 +384,264 @@ SWIFT_CLASS("_TtC28xue_hua_navite_cache_manager17CacheHostApiSetup")
 + (CacheHostApiSetup * _Nullable)pigeonResolveInstanceWithEngineId:(int64_t)engineId affinityKey:(int64_t)affinityKey name:(NSString * _Nonnull)name SWIFT_WARN_UNUSED_RESULT;
 /// Returns the engine key <code>instance</code> was registered with, or <code>Int64.min</code> if unknown.
 + (int64_t)pigeonEngineKeyOf:(CacheHostApiSetup * _Nonnull)instance SWIFT_WARN_UNUSED_RESULT;
+/// 应用全局缓存配置。
+/// Applies global cache manager configuration.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [config]: 全局配置消息 / Wire configuration payload.
+///   </li>
+/// </ul>
 - (void)configureWithPigeonVar_args:(NSData * _Nonnull)pigeonVar_args wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(void))completionHandler;
+/// 拉取或命中缓存文件。
+/// Downloads or resolves a cached file.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [request]: 下载请求消息 / Wire request payload.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 下载或缓存命中结果 / Resolved [WireCacheFetchResult].
 - (void)downloadFileWithPigeonVar_args:(NSData * _Nonnull)pigeonVar_args wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSData * _Nullable))completionHandler;
+/// 并发预取多个请求。
+/// Prefetches multiple requests concurrently.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [requests]: 请求列表 / List of wire requests.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 预取成功的缓存条目列表 / List of resolved [WireCacheEntry] items.
 - (void)prefetchAllWithPigeonVar_args:(NSData * _Nonnull)pigeonVar_args wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSData * _Nullable))completionHandler;
-- (NSNumber * _Nullable)cancelDownloadWithKeyOrUrl:(NSString * _Nonnull)keyOrUrlArg wrappedError:(PigeonError * _Nonnull)wrappedError SWIFT_WARN_UNUSED_RESULT;
+/// 同步触发取消指定下载任务（可选异步清理临时断点文件）。
+/// Synchronously signals cancellation for an active download and optionally cleans up partial files.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+///   </li>
+///   <li>
+///     [deletePartial]: 是否删除临时断点文件 / Whether to delete partial checkpoint files.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 若找到活跃任务则返回 <code>true</code> / <code>true</code> if an active download was found.
+- (NSNumber * _Nullable)cancelDownloadWithKeyOrUrl:(NSString * _Nonnull)keyOrUrlArg deletePartial:(BOOL)deletePartialArg wrappedError:(PigeonError * _Nonnull)wrappedError SWIFT_WARN_UNUSED_RESULT;
+/// 同步触发暂停指定下载任务，断点持久化在后台下载线程收尾完成。
+/// Synchronously signals pause for an active download; checkpoint flush completes on the worker thread.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 若找到活跃任务则返回 <code>true</code> / <code>true</code> if an active download was found.
+- (NSNumber * _Nullable)pauseDownloadWithKeyOrUrl:(NSString * _Nonnull)keyOrUrlArg wrappedError:(PigeonError * _Nonnull)wrappedError SWIFT_WARN_UNUSED_RESULT;
+/// 列出所有有效（未过期）的未完成断点下载记录。
+/// Lists all valid (non-expired) incomplete download checkpoints.
+/// 返回 / Returns:
+/// 按 <code>updatedAtMs</code> 倒序排列的断点列表 / List of [WireCacheIncompleteDownload] checkpoints.
+- (void)listIncompleteDownloadsWithWrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSData * _Nullable))completionHandler;
+/// 清理所有非进行中的未完成断点临时文件与元数据。
+/// Clears all non-active incomplete download files and metadata.
+/// 返回 / Returns:
+/// 被清理的断点条目数 / Number of removed checkpoints.
+- (void)clearIncompleteDownloadsWithWrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSNumber * _Nullable))completionHandler;
+/// 从本地缓存查询条目（不发起网络请求）。
+/// Looks up a cached entry locally without network access.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+///   </li>
+///   <li>
+///     [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 匹配的缓存条目或 <code>null</code> / Matching [WireCacheEntry] or <code>null</code>.
 - (void)getFileFromCacheWithKeyOrUrl:(NSString * _Nonnull)keyOrUrlArg ignoreExpired:(BOOL)ignoreExpiredArg wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSData * _Nullable))completionHandler;
+/// 读取已缓存文件的原始字节。
+/// Reads raw bytes of a cached file.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+///   </li>
+///   <li>
+///     [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 字节数组或 <code>null</code> / Raw bytes or <code>null</code>.
 - (void)readCacheBytesWithKeyOrUrl:(NSString * _Nonnull)keyOrUrlArg ignoreExpired:(BOOL)ignoreExpiredArg wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSData * _Nullable))completionHandler;
+/// 判断指定键是否存在有效缓存。
+/// Checks if a valid cached entry exists for [keyOrUrl].
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+///   </li>
+///   <li>
+///     [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 存在返回 <code>true</code>，否则返回 <code>false</code> / <code>true</code> if present; otherwise <code>false</code>.
 - (void)containsKeyWithKeyOrUrl:(NSString * _Nonnull)keyOrUrlArg ignoreExpired:(BOOL)ignoreExpiredArg wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSNumber * _Nullable))completionHandler;
+/// 将内存字节写入缓存。
+/// Stores in-memory bytes into the cache.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [key]: 缓存键 / Cache key.
+///   </li>
+///   <li>
+///     [bytes]: 字节内容 / Byte payload.
+///   </li>
+///   <li>
+///     [url]: 可选源 URL / Optional source URL.
+///   </li>
+///   <li>
+///     [fileExtension]: 可选扩展名 / Optional file extension.
+///   </li>
+///   <li>
+///     [mimeType]: 可选 MIME 类型 / Optional MIME type.
+///   </li>
+///   <li>
+///     [tag]: 可选标签 / Optional category tag.
+///   </li>
+///   <li>
+///     [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+///   </li>
+///   <li>
+///     [pinned]: 是否置顶 / Whether pinned.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 写入后的缓存条目 / Newly stored [WireCacheEntry].
 - (void)putBytesWithKey:(NSString * _Nonnull)keyArg bytes:(NSData * _Nonnull)bytesArg url:(NSString * _Nullable)urlArg fileExtension:(NSString * _Nullable)fileExtensionArg mimeType:(NSString * _Nullable)mimeTypeArg tag:(NSString * _Nullable)tagArg ttlSeconds:(NSNumber * _Nullable)ttlSecondsArg pinned:(BOOL)pinnedArg wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSData * _Nullable))completionHandler;
+/// 将本地文件复制到缓存。
+/// Copies a local file into the cache.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [key]: 缓存键 / Cache key.
+///   </li>
+///   <li>
+///     [sourceFilePath]: 本地源文件路径 / Source file path.
+///   </li>
+///   <li>
+///     [url]: 可选源 URL / Optional source URL.
+///   </li>
+///   <li>
+///     [fileExtension]: 可选扩展名 / Optional file extension.
+///   </li>
+///   <li>
+///     [mimeType]: 可选 MIME 类型 / Optional MIME type.
+///   </li>
+///   <li>
+///     [tag]: 可选标签 / Optional category tag.
+///   </li>
+///   <li>
+///     [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+///   </li>
+///   <li>
+///     [pinned]: 是否置顶 / Whether pinned.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 导入后的缓存条目 / Stored [WireCacheEntry].
 - (void)putFileWithKey:(NSString * _Nonnull)keyArg sourceFilePath:(NSString * _Nonnull)sourceFilePathArg url:(NSString * _Nullable)urlArg fileExtension:(NSString * _Nullable)fileExtensionArg mimeType:(NSString * _Nullable)mimeTypeArg tag:(NSString * _Nullable)tagArg ttlSeconds:(NSNumber * _Nullable)ttlSecondsArg pinned:(BOOL)pinnedArg wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSData * _Nullable))completionHandler;
+/// 设置或清除条目置顶标志。
+/// Sets or clears the pinned flag on a cached entry.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+///   </li>
+///   <li>
+///     [pinned]: 目标置顶状态 / Desired pinned state.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 更新成功返回 <code>true</code> / <code>true</code> if updated.
 - (void)setPinnedWithKeyOrUrl:(NSString * _Nonnull)keyOrUrlArg pinned:(BOOL)pinnedArg wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSNumber * _Nullable))completionHandler;
+/// 删除单个缓存文件及其元数据。
+/// Removes a single cached file and its metadata.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 删除成功返回 <code>true</code> / <code>true</code> if removed.
 - (void)removeFileWithKeyOrUrl:(NSString * _Nonnull)keyOrUrlArg wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSNumber * _Nullable))completionHandler;
+/// 删除指定标签下的所有缓存条目。
+/// Removes all cached entries with the given [tag].
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [tag]: 分组标签 / Category tag.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 删除的条目数量 / Number of removed entries.
 - (void)removeByTagWithTag:(NSString * _Nonnull)tagArg wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSNumber * _Nullable))completionHandler;
+/// 清理所有已过期缓存条目与过期未完成断点。
+/// Purges all expired cache entries and expired incomplete checkpoints.
+/// 返回 / Returns:
+/// 清理的缓存条目数量 / Number of removed cache entries.
 - (void)removeExpiredWithWrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSNumber * _Nullable))completionHandler;
+/// 裁剪缓存至不超过 [maxBytes]。
+/// Trims the cache to at most [maxBytes].
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [maxBytes]: 目标最大字节数 / Target maximum byte count.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 被淘汰的条目数 / Number of evicted entries.
 - (void)trimToSizeWithMaxBytes:(int64_t)maxBytesArg wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSNumber * _Nullable))completionHandler;
+/// 清空缓存条目。
+/// Clears cached entries.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [includePinned]: 是否同时清理置顶条目 / Whether to include pinned entries.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 被清理的条目数 / Number of cleared entries.
 - (void)clearAllWithIncludePinned:(BOOL)includePinnedArg wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSNumber * _Nullable))completionHandler;
+/// 列出缓存索引中的条目。
+/// Lists tracked cache entries.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [tag]: 可选标签过滤 / Optional tag filter.
+///   </li>
+///   <li>
+///     [includeExpired]: 是否包含过期条目 / Whether to include expired entries.
+///   </li>
+/// </ul>
+/// 返回 / Returns:
+/// 匹配的条目列表 / List of matching [WireCacheEntry] records.
 - (void)listEntriesWithTag:(NSString * _Nullable)tagArg includeExpired:(BOOL)includeExpiredArg wrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSData * _Nullable))completionHandler;
+/// 获取缓存统计信息。
+/// Retrieves live cache statistics.
+/// 返回 / Returns:
+/// 统计信息消息 / [WireCacheStats] snapshot.
 - (void)getStatsWithWrappedError:(PigeonError * _Nonnull)wrappedError completionHandler:(void (^ _Nonnull)(NSData * _Nullable))completionHandler;
+/// 获取宿主平台缓存能力。
+/// Retrieves host platform capabilities.
+/// 返回 / Returns:
+/// 平台能力消息 / [WireCachePlatformCapabilities] snapshot.
 - (NSData * _Nullable)getCapabilitiesWithWrappedError:(PigeonError * _Nonnull)wrappedError SWIFT_WARN_UNUSED_RESULT;
 @end
 
@@ -430,9 +671,19 @@ SWIFT_CLASS("_TtC28xue_hua_navite_cache_manager28CacheMessagesPigeonTypedData")
 + (nonnull instancetype)new SWIFT_UNAVAILABLE_MSG("-init is unavailable");
 @end
 
+/// 原生端向 Dart 端推送实时进度的 Pigeon FlutterApi 接口。
+/// Pigeon FlutterApi invoked by native hosts to emit real-time progress events to Dart.
 /// Generated protocol from Pigeon that represents Flutter messages that can be called from Swift.
 SWIFT_PROTOCOL("_TtP28xue_hua_navite_cache_manager29CacheProgressFlutterApiBridge_")
 @protocol CacheProgressFlutterApiBridge
+/// 推送一条实时下载进度或生命周期事件。
+/// Emits a real-time download progress or lifecycle event.
+/// 参数 / Parameters:
+/// <ul>
+///   <li>
+///     [event]: 进度事件消息 / Wire progress event payload.
+///   </li>
+/// </ul>
 - (void)onProgressWithPigeonVar_args:(NSData * _Nonnull)pigeonVar_args error:(PigeonError * _Nonnull)error completionHandler:(void (^ _Nonnull)(void))completionHandler;
 @end
 
@@ -462,156 +713,342 @@ SWIFT_CLASS("_TtC28xue_hua_navite_cache_manager11PigeonError")
 - (nonnull instancetype)initWithCode:(NSString * _Nullable)code message:(NSString * _Nullable)message details:(NSString * _Nullable)details OBJC_DESIGNATED_INITIALIZER;
 @end
 
+/// 传输层校验和算法枚举。
+/// Wire enum for file integrity checksum algorithms.
 typedef SWIFT_ENUM(NSInteger, WireCacheChecksumAlgorithm, closed) {
+/// 不执行校验和验证 / No checksum verification.
   WireCacheChecksumAlgorithmNone = 0,
+/// MD5 摘要校验 / 128-bit MD5 digest verification.
   WireCacheChecksumAlgorithmMd5 = 1,
+/// SHA-256 摘要校验 / 256-bit SHA-256 digest verification.
   WireCacheChecksumAlgorithmSha256 = 2,
 };
 
+/// 传输层缓存条目元数据消息。
+/// Wire message representing metadata of a cached entry.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 SWIFT_CLASS("_TtC28xue_hua_navite_cache_manager20WireCacheEntryBridge")
 @interface WireCacheEntryBridge : NSObject
 - (nonnull instancetype)initWithKey:(NSString * _Nonnull)key url:(NSString * _Nonnull)url filePath:(NSString * _Nonnull)filePath sizeBytes:(int64_t)sizeBytes createdAtMs:(int64_t)createdAtMs lastAccessedAtMs:(int64_t)lastAccessedAtMs expiresAtMs:(int64_t)expiresAtMs hitCount:(int64_t)hitCount tag:(NSString * _Nullable)tag mimeType:(NSString * _Nullable)mimeType eTag:(NSString * _Nullable)eTag lastModified:(NSString * _Nullable)lastModified checksum:(NSString * _Nullable)checksum checksumAlgorithm:(enum WireCacheChecksumAlgorithm)checksumAlgorithm pinned:(BOOL)pinned OBJC_DESIGNATED_INITIALIZER;
+/// 缓存键 / Cache key.
 @property (nonatomic, strong) NSString * _Nonnull key;
+/// 原始 URL / Source URL.
 @property (nonatomic, strong) NSString * _Nonnull url;
+/// 本地文件路径 / Local file path.
 @property (nonatomic, strong) NSString * _Nonnull filePath;
+/// 文件字节数 / File size in bytes.
 @property (nonatomic) int64_t sizeBytes;
+/// 创建时间戳（毫秒）/ Creation timestamp in ms.
 @property (nonatomic) int64_t createdAtMs;
+/// 最近访问时间戳（毫秒）/ Last access timestamp in ms.
 @property (nonatomic) int64_t lastAccessedAtMs;
+/// 过期时间戳（毫秒）/ Expiration timestamp in ms.
 @property (nonatomic) int64_t expiresAtMs;
+/// 命中次数 / Hit count.
 @property (nonatomic) int64_t hitCount;
+/// 可选分组标签 / Optional tag.
 @property (nonatomic, strong) NSString * _Nullable tag;
+/// 可选 MIME 类型 / Optional MIME type.
 @property (nonatomic, strong) NSString * _Nullable mimeType;
+/// 可选 ETag / Optional HTTP ETag.
 @property (nonatomic, strong) NSString * _Nullable eTag;
+/// 可选 Last-Modified / Optional HTTP Last-Modified.
 @property (nonatomic, strong) NSString * _Nullable lastModified;
+/// 可选校验摘要 / Optional checksum digest.
 @property (nonatomic, strong) NSString * _Nullable checksum;
+/// 校验和算法 / Checksum algorithm.
 @property (nonatomic) enum WireCacheChecksumAlgorithm checksumAlgorithm;
+/// 是否置顶 / Whether pinned.
 @property (nonatomic) BOOL pinned;
 - (nonnull instancetype)init SWIFT_UNAVAILABLE;
 + (nonnull instancetype)new SWIFT_UNAVAILABLE_MSG("-init is unavailable");
 @end
 
+/// 传输层缓存淘汰策略枚举。
+/// Wire enum for disk cache eviction policies.
 typedef SWIFT_ENUM(NSInteger, WireCacheEvictionPolicy, closed) {
+/// 最近最少使用 / Least Recently Used.
   WireCacheEvictionPolicyLru = 0,
+/// 最少使用频率 / Least Frequently Used.
   WireCacheEvictionPolicyLfu = 1,
+/// 先进先出 / First In, First Out.
   WireCacheEvictionPolicyFifo = 2,
+/// 仅清理过期条目 / Evict expired entries only.
   WireCacheEvictionPolicyTtlOnly = 3,
 };
 
 SWIFT_ENUM_FWD_DECL(NSInteger, WireCacheResultSource)
+/// 传输层下载结果消息。
+/// Wire message representing the outcome of a download/cache fetch operation.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 SWIFT_CLASS("_TtC28xue_hua_navite_cache_manager26WireCacheFetchResultBridge")
 @interface WireCacheFetchResultBridge : NSObject
-- (nonnull instancetype)initWithEntry:(WireCacheEntryBridge * _Nullable)entry source:(enum WireCacheResultSource)source httpStatusCode:(NSNumber * _Nullable)httpStatusCode elapsedMs:(int64_t)elapsedMs OBJC_DESIGNATED_INITIALIZER;
+- (nonnull instancetype)initWithEntry:(WireCacheEntryBridge * _Nullable)entry source:(enum WireCacheResultSource)source httpStatusCode:(NSNumber * _Nullable)httpStatusCode elapsedMs:(int64_t)elapsedMs usedChunkedDownload:(BOOL)usedChunkedDownload resumedFromPartial:(BOOL)resumedFromPartial chunkCount:(int64_t)chunkCount threadsUsed:(int64_t)threadsUsed OBJC_DESIGNATED_INITIALIZER;
+/// 缓存条目元数据 / Cached entry metadata.
 @property (nonatomic, strong) WireCacheEntryBridge * _Nullable entry;
+/// 结果来源 / Result source.
 @property (nonatomic) enum WireCacheResultSource source;
+/// 可选 HTTP 状态码 / Optional HTTP status code.
 @property (nonatomic, strong) NSNumber * _Nullable httpStatusCode;
+/// 总耗时（毫秒）/ Elapsed duration in ms.
 @property (nonatomic) int64_t elapsedMs;
+/// 是否实际使用了多线程分片下载 / Whether multi-threaded chunked download was used.
+@property (nonatomic) BOOL usedChunkedDownload;
+/// 是否从磁盘断点续传恢复 / Whether resumed from a disk checkpoint.
+@property (nonatomic) BOOL resumedFromPartial;
+/// 实际下载分片总数 / Total number of chunks downloaded.
+@property (nonatomic) int64_t chunkCount;
+/// 实际使用的最大并发线程数 / Maximum concurrent threads used.
+@property (nonatomic) int64_t threadsUsed;
 - (nonnull instancetype)init SWIFT_UNAVAILABLE;
 + (nonnull instancetype)new SWIFT_UNAVAILABLE_MSG("-init is unavailable");
 @end
 
+/// 传输层未完成断点下载记录消息。
+/// Wire message representing an incomplete download checkpoint on disk.
+/// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
+SWIFT_CLASS("_TtC28xue_hua_navite_cache_manager33WireCacheIncompleteDownloadBridge")
+@interface WireCacheIncompleteDownloadBridge : NSObject
+- (nonnull instancetype)initWithKey:(NSString * _Nonnull)key url:(NSString * _Nonnull)url totalBytes:(int64_t)totalBytes downloadedBytes:(int64_t)downloadedBytes totalChunks:(int64_t)totalChunks completedChunks:(int64_t)completedChunks eTag:(NSString * _Nullable)eTag lastModified:(NSString * _Nullable)lastModified updatedAtMs:(int64_t)updatedAtMs expiresAtMs:(int64_t)expiresAtMs OBJC_DESIGNATED_INITIALIZER;
+/// 缓存键 / Cache key.
+@property (nonatomic, strong) NSString * _Nonnull key;
+/// 原始 URL / Source URL.
+@property (nonatomic, strong) NSString * _Nonnull url;
+/// 文件总字节数 / Total file size in bytes.
+@property (nonatomic) int64_t totalBytes;
+/// 已落盘字节数 / Persisted bytes so far.
+@property (nonatomic) int64_t downloadedBytes;
+/// 总分片数 / Total chunk count.
+@property (nonatomic) int64_t totalChunks;
+/// 已完成分片数 / Completed chunk count.
+@property (nonatomic) int64_t completedChunks;
+/// 可选 ETag / Optional HTTP ETag.
+@property (nonatomic, strong) NSString * _Nullable eTag;
+/// 可选 Last-Modified / Optional HTTP Last-Modified.
+@property (nonatomic, strong) NSString * _Nullable lastModified;
+/// 最后更新时间戳（毫秒）/ Last updated timestamp in ms.
+@property (nonatomic) int64_t updatedAtMs;
+/// 过期时间戳（毫秒）/ Expiration timestamp in ms.
+@property (nonatomic) int64_t expiresAtMs;
+- (nonnull instancetype)init SWIFT_UNAVAILABLE;
++ (nonnull instancetype)new SWIFT_UNAVAILABLE_MSG("-init is unavailable");
+@end
+
+/// 传输层全局缓存配置消息。
+/// Wire message carrying global cache manager configuration.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 SWIFT_CLASS("_TtC28xue_hua_navite_cache_manager28WireCacheManagerConfigBridge")
 @interface WireCacheManagerConfigBridge : NSObject
-- (nonnull instancetype)initWithMaxDiskCacheBytes:(int64_t)maxDiskCacheBytes maxEntries:(int64_t)maxEntries defaultTtlSeconds:(int64_t)defaultTtlSeconds evictionPolicy:(enum WireCacheEvictionPolicy)evictionPolicy cacheSubdirectory:(NSString * _Nonnull)cacheSubdirectory maxConcurrentDownloads:(int64_t)maxConcurrentDownloads connectTimeoutMs:(int64_t)connectTimeoutMs readTimeoutMs:(int64_t)readTimeoutMs defaultHeaders:(NSDictionary<id <NSCopying>, NSObject *> * _Nonnull)defaultHeaders respectHttpCacheHeaders:(BOOL)respectHttpCacheHeaders autoTrimOnWrite:(BOOL)autoTrimOnWrite OBJC_DESIGNATED_INITIALIZER;
+- (nonnull instancetype)initWithMaxDiskCacheBytes:(int64_t)maxDiskCacheBytes maxEntries:(int64_t)maxEntries defaultTtlSeconds:(int64_t)defaultTtlSeconds evictionPolicy:(enum WireCacheEvictionPolicy)evictionPolicy cacheSubdirectory:(NSString * _Nonnull)cacheSubdirectory maxConcurrentDownloads:(int64_t)maxConcurrentDownloads connectTimeoutMs:(int64_t)connectTimeoutMs readTimeoutMs:(int64_t)readTimeoutMs defaultHeaders:(NSDictionary<id <NSCopying>, NSObject *> * _Nonnull)defaultHeaders respectHttpCacheHeaders:(BOOL)respectHttpCacheHeaders autoTrimOnWrite:(BOOL)autoTrimOnWrite enableChunkedDownload:(BOOL)enableChunkedDownload chunkDownloadThreads:(int64_t)chunkDownloadThreads minChunkedDownloadBytes:(int64_t)minChunkedDownloadBytes chunkSizeBytes:(int64_t)chunkSizeBytes enableResumableDownload:(BOOL)enableResumableDownload maxChunkRetries:(int64_t)maxChunkRetries chunkRetryDelayMs:(int64_t)chunkRetryDelayMs incompleteDownloadTtlSeconds:(int64_t)incompleteDownloadTtlSeconds maxTotalDownloadConnections:(int64_t)maxTotalDownloadConnections OBJC_DESIGNATED_INITIALIZER;
+/// 最大磁盘缓存字节数 / Maximum disk cache bytes.
 @property (nonatomic) int64_t maxDiskCacheBytes;
+/// 最大缓存条目数 / Maximum cached entries.
 @property (nonatomic) int64_t maxEntries;
+/// 默认 TTL（秒）/ Default TTL in seconds.
 @property (nonatomic) int64_t defaultTtlSeconds;
+/// 淘汰策略 / Eviction policy.
 @property (nonatomic) enum WireCacheEvictionPolicy evictionPolicy;
+/// 缓存子目录名 / Cache subdirectory name.
 @property (nonatomic, strong) NSString * _Nonnull cacheSubdirectory;
+/// 最大并发文件下载数 / Maximum concurrent file downloads.
 @property (nonatomic) int64_t maxConcurrentDownloads;
+/// 连接超时（毫秒）/ Connect timeout in ms.
 @property (nonatomic) int64_t connectTimeoutMs;
+/// 读取超时（毫秒）/ Read timeout in ms.
 @property (nonatomic) int64_t readTimeoutMs;
+/// 默认请求头 / Default HTTP headers.
 @property (nonatomic, copy) NSDictionary<id <NSCopying>, NSObject *> * _Nonnull defaultHeaders;
+/// 是否遵循 HTTP 缓存头 / Whether to respect HTTP cache headers.
 @property (nonatomic) BOOL respectHttpCacheHeaders;
+/// 写入后是否自动裁剪 / Whether to auto-trim on write.
 @property (nonatomic) BOOL autoTrimOnWrite;
+/// 是否默认启用多线程分片下载 / Whether to enable chunked download by default.
+@property (nonatomic) BOOL enableChunkedDownload;
+/// 单文件分片并发线程数 / Concurrent threads per chunked download.
+@property (nonatomic) int64_t chunkDownloadThreads;
+/// 启用分片下载的最小文件体积阈值（字节）/ Minimum file size threshold for chunked download.
+@property (nonatomic) int64_t minChunkedDownloadBytes;
+/// 单个分片的目标大小（字节）/ Target size per chunk in bytes.
+@property (nonatomic) int64_t chunkSizeBytes;
+/// 是否启用磁盘断点续传 / Whether to enable disk-backed resumable downloads.
+@property (nonatomic) BOOL enableResumableDownload;
+/// 单分片最大重试次数 / Max retries per chunk.
+@property (nonatomic) int64_t maxChunkRetries;
+/// 分片重试基础延迟（毫秒）/ Base chunk retry delay in ms.
+@property (nonatomic) int64_t chunkRetryDelayMs;
+/// 未完成断点临时文件保留时长（秒）/ Retention TTL in seconds for incomplete checkpoints.
+@property (nonatomic) int64_t incompleteDownloadTtlSeconds;
+/// 全局同时活跃下载/分片 HTTP 连接总数上限 / Global limit on active download/chunk HTTP connections.
+@property (nonatomic) int64_t maxTotalDownloadConnections;
 - (nonnull instancetype)init SWIFT_UNAVAILABLE;
 + (nonnull instancetype)new SWIFT_UNAVAILABLE_MSG("-init is unavailable");
 @end
 
+/// 传输层宿主平台能力消息。
+/// Wire message describing host platform caching capabilities.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 SWIFT_CLASS("_TtC28xue_hua_navite_cache_manager35WireCachePlatformCapabilitiesBridge")
 @interface WireCachePlatformCapabilitiesBridge : NSObject
-- (nonnull instancetype)initWithPlatformName:(NSString * _Nonnull)platformName supportsFileSystemPaths:(BOOL)supportsFileSystemPaths supportsConditionalHttpRevalidation:(BOOL)supportsConditionalHttpRevalidation supportsNativeCryptoHash:(BOOL)supportsNativeCryptoHash supportsLowDiskSpaceNotifications:(BOOL)supportsLowDiskSpaceNotifications storageMechanism:(NSString * _Nonnull)storageMechanism defaultCacheRootPath:(NSString * _Nonnull)defaultCacheRootPath OBJC_DESIGNATED_INITIALIZER;
+- (nonnull instancetype)initWithPlatformName:(NSString * _Nonnull)platformName supportsFileSystemPaths:(BOOL)supportsFileSystemPaths supportsConditionalHttpRevalidation:(BOOL)supportsConditionalHttpRevalidation supportsNativeCryptoHash:(BOOL)supportsNativeCryptoHash supportsLowDiskSpaceNotifications:(BOOL)supportsLowDiskSpaceNotifications storageMechanism:(NSString * _Nonnull)storageMechanism defaultCacheRootPath:(NSString * _Nonnull)defaultCacheRootPath supportsChunkedDownload:(BOOL)supportsChunkedDownload supportsResumableDownload:(BOOL)supportsResumableDownload OBJC_DESIGNATED_INITIALIZER;
+/// 平台名称 / Platform name.
 @property (nonatomic, strong) NSString * _Nonnull platformName;
+/// 是否支持文件系统路径 / Whether filesystem paths are supported.
 @property (nonatomic) BOOL supportsFileSystemPaths;
+/// 是否支持 HTTP 304 条件重校验 / Whether conditional HTTP revalidation is supported.
 @property (nonatomic) BOOL supportsConditionalHttpRevalidation;
+/// 是否支持原生加密哈希 / Whether native crypto hashing is supported.
 @property (nonatomic) BOOL supportsNativeCryptoHash;
+/// 是否支持低空间自动清理 / Whether low-disk-space eviction notifications are supported.
 @property (nonatomic) BOOL supportsLowDiskSpaceNotifications;
+/// 底层存储机制描述 / Storage mechanism description.
 @property (nonatomic, strong) NSString * _Nonnull storageMechanism;
+/// 默认缓存根路径 / Default cache root path.
 @property (nonatomic, strong) NSString * _Nonnull defaultCacheRootPath;
+/// 是否支持多线程分片下载 / Whether multi-threaded chunked download is supported.
+@property (nonatomic) BOOL supportsChunkedDownload;
+/// 是否支持断点续传 / Whether resumable download is supported.
+@property (nonatomic) BOOL supportsResumableDownload;
 - (nonnull instancetype)init SWIFT_UNAVAILABLE;
 + (nonnull instancetype)new SWIFT_UNAVAILABLE_MSG("-init is unavailable");
 @end
 
 SWIFT_ENUM_FWD_DECL(NSInteger, WireCacheTransferState)
+/// 传输层实时进度事件消息。
+/// Wire message representing a real-time download progress event.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 SWIFT_CLASS("_TtC28xue_hua_navite_cache_manager28WireCacheProgressEventBridge")
 @interface WireCacheProgressEventBridge : NSObject
-- (nonnull instancetype)initWithKey:(NSString * _Nonnull)key url:(NSString * _Nonnull)url state:(enum WireCacheTransferState)state bytesReceived:(int64_t)bytesReceived totalBytes:(int64_t)totalBytes filePath:(NSString * _Nullable)filePath errorMessage:(NSString * _Nullable)errorMessage OBJC_DESIGNATED_INITIALIZER;
+- (nonnull instancetype)initWithKey:(NSString * _Nonnull)key url:(NSString * _Nonnull)url state:(enum WireCacheTransferState)state bytesReceived:(int64_t)bytesReceived totalBytes:(int64_t)totalBytes filePath:(NSString * _Nullable)filePath errorMessage:(NSString * _Nullable)errorMessage speedBytesPerSecond:(int64_t)speedBytesPerSecond activeThreads:(int64_t)activeThreads completedChunks:(int64_t)completedChunks totalChunks:(int64_t)totalChunks isChunked:(BOOL)isChunked isResumed:(BOOL)isResumed OBJC_DESIGNATED_INITIALIZER;
+/// 缓存键 / Cache key.
 @property (nonatomic, strong) NSString * _Nonnull key;
+/// 源 URL / Source URL.
 @property (nonatomic, strong) NSString * _Nonnull url;
+/// 传输状态 / Transfer state.
 @property (nonatomic) enum WireCacheTransferState state;
+/// 已接收字节数 / Cumulative bytes received.
 @property (nonatomic) int64_t bytesReceived;
+/// 总字节数 / Expected total bytes.
 @property (nonatomic) int64_t totalBytes;
+/// 可选文件路径 / Optional file path.
 @property (nonatomic, strong) NSString * _Nullable filePath;
+/// 可选错误消息 / Optional error message.
 @property (nonatomic, strong) NSString * _Nullable errorMessage;
+/// 实时下载速率（字节/秒）/ Real-time speed in bytes per second.
+@property (nonatomic) int64_t speedBytesPerSecond;
+/// 当前活跃线程数 / Active chunk threads.
+@property (nonatomic) int64_t activeThreads;
+/// 已完成分片数 / Completed chunks.
+@property (nonatomic) int64_t completedChunks;
+/// 总分片数 / Total chunks.
+@property (nonatomic) int64_t totalChunks;
+/// 是否处于分片模式 / Whether chunked mode is active.
+@property (nonatomic) BOOL isChunked;
+/// 是否从历史断点恢复 / Whether resumed from checkpoint.
+@property (nonatomic) BOOL isResumed;
 - (nonnull instancetype)init SWIFT_UNAVAILABLE;
 + (nonnull instancetype)new SWIFT_UNAVAILABLE_MSG("-init is unavailable");
 @end
 
+/// 传输层单次下载请求消息。
+/// Wire message representing a single file download request.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 SWIFT_CLASS("_TtC28xue_hua_navite_cache_manager22WireCacheRequestBridge")
 @interface WireCacheRequestBridge : NSObject
-- (nonnull instancetype)initWithUrl:(NSString * _Nonnull)url customKey:(NSString * _Nullable)customKey tag:(NSString * _Nullable)tag fileExtension:(NSString * _Nullable)fileExtension headers:(NSDictionary<id <NSCopying>, NSObject *> * _Nonnull)headers ttlSeconds:(NSNumber * _Nullable)ttlSeconds forceRefresh:(BOOL)forceRefresh fallbackToCacheOnError:(BOOL)fallbackToCacheOnError pinned:(BOOL)pinned checksumAlgorithm:(enum WireCacheChecksumAlgorithm)checksumAlgorithm expectedChecksum:(NSString * _Nullable)expectedChecksum OBJC_DESIGNATED_INITIALIZER;
+- (nonnull instancetype)initWithUrl:(NSString * _Nonnull)url customKey:(NSString * _Nullable)customKey tag:(NSString * _Nullable)tag fileExtension:(NSString * _Nullable)fileExtension headers:(NSDictionary<id <NSCopying>, NSObject *> * _Nonnull)headers ttlSeconds:(NSNumber * _Nullable)ttlSeconds forceRefresh:(BOOL)forceRefresh fallbackToCacheOnError:(BOOL)fallbackToCacheOnError pinned:(BOOL)pinned checksumAlgorithm:(enum WireCacheChecksumAlgorithm)checksumAlgorithm expectedChecksum:(NSString * _Nullable)expectedChecksum enableChunkedDownload:(NSNumber * _Nullable)enableChunkedDownload chunkDownloadThreads:(NSNumber * _Nullable)chunkDownloadThreads chunkSizeBytes:(NSNumber * _Nullable)chunkSizeBytes enableResumableDownload:(NSNumber * _Nullable)enableResumableDownload OBJC_DESIGNATED_INITIALIZER;
+/// 远程下载 URL / Remote download URL.
 @property (nonatomic, strong) NSString * _Nonnull url;
+/// 可选自定义缓存键 / Optional custom cache key.
 @property (nonatomic, strong) NSString * _Nullable customKey;
+/// 可选分组标签 / Optional category tag.
 @property (nonatomic, strong) NSString * _Nullable tag;
+/// 可选文件扩展名 / Optional file extension.
 @property (nonatomic, strong) NSString * _Nullable fileExtension;
+/// 请求级 HTTP 头 / Request-specific HTTP headers.
 @property (nonatomic, copy) NSDictionary<id <NSCopying>, NSObject *> * _Nonnull headers;
+/// 可选 TTL（秒）/ Optional TTL in seconds.
 @property (nonatomic, strong) NSNumber * _Nullable ttlSeconds;
+/// 是否强制刷新 / Whether to force refresh.
 @property (nonatomic) BOOL forceRefresh;
+/// 失败时是否回退过期缓存 / Whether to fall back to stale cache on error.
 @property (nonatomic) BOOL fallbackToCacheOnError;
+/// 是否置顶 / Whether to pin the entry.
 @property (nonatomic) BOOL pinned;
+/// 校验和算法 / Checksum algorithm.
 @property (nonatomic) enum WireCacheChecksumAlgorithm checksumAlgorithm;
+/// 期望校验摘要 / Expected checksum digest.
 @property (nonatomic, strong) NSString * _Nullable expectedChecksum;
+/// 可选单请求级分片下载开关 / Optional per-request chunked download override.
+@property (nonatomic, strong) NSNumber * _Nullable enableChunkedDownload;
+/// 可选单请求级分片并发线程数 / Optional per-request chunk download thread count.
+@property (nonatomic, strong) NSNumber * _Nullable chunkDownloadThreads;
+/// 可选单请求级分片大小（字节）/ Optional per-request target chunk size in bytes.
+@property (nonatomic, strong) NSNumber * _Nullable chunkSizeBytes;
+/// 可选单请求级断点续传开关 / Optional per-request resumable download override.
+@property (nonatomic, strong) NSNumber * _Nullable enableResumableDownload;
 - (nonnull instancetype)init SWIFT_UNAVAILABLE;
 + (nonnull instancetype)new SWIFT_UNAVAILABLE_MSG("-init is unavailable");
 @end
 
+/// 传输层缓存拉取结果来源枚举。
+/// Wire enum describing the origin of a resolved cache fetch result.
 typedef SWIFT_ENUM(NSInteger, WireCacheResultSource, closed) {
+/// 本地缓存直接命中 / Direct local cache hit.
   WireCacheResultSourceCacheHit = 0,
+/// HTTP 304 条件重校验命中 / Revalidated via HTTP 304 Not Modified.
   WireCacheResultSourceRevalidated = 1,
+/// 全新网络下载 / Fresh network download.
   WireCacheResultSourceNetworkDownload = 2,
+/// 网络失败后回退过期缓存 / Fallback to stale cache after network error.
   WireCacheResultSourceStaleCacheFallback = 3,
 };
 
+/// 传输层缓存统计信息消息。
+/// Wire message carrying aggregated cache statistics.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 SWIFT_CLASS("_TtC28xue_hua_navite_cache_manager20WireCacheStatsBridge")
 @interface WireCacheStatsBridge : NSObject
 - (nonnull instancetype)initWithTotalEntries:(int64_t)totalEntries totalBytes:(int64_t)totalBytes expiredEntries:(int64_t)expiredEntries pinnedEntries:(int64_t)pinnedEntries maxDiskCacheBytes:(int64_t)maxDiskCacheBytes cacheDirectoryPath:(NSString * _Nonnull)cacheDirectoryPath hitCount:(int64_t)hitCount missCount:(int64_t)missCount evictionCount:(int64_t)evictionCount bytesByTag:(NSDictionary<id <NSCopying>, NSObject *> * _Nonnull)bytesByTag OBJC_DESIGNATED_INITIALIZER;
+/// 总条目数 / Total entries.
 @property (nonatomic) int64_t totalEntries;
+/// 总字节数 / Total bytes.
 @property (nonatomic) int64_t totalBytes;
+/// 过期条目数 / Expired entries.
 @property (nonatomic) int64_t expiredEntries;
+/// 置顶条目数 / Pinned entries.
 @property (nonatomic) int64_t pinnedEntries;
+/// 最大磁盘配额字节数 / Max disk cache quota bytes.
 @property (nonatomic) int64_t maxDiskCacheBytes;
+/// 缓存目录路径 / Cache directory path.
 @property (nonatomic, strong) NSString * _Nonnull cacheDirectoryPath;
+/// 累计命中次数 / Cumulative hits.
 @property (nonatomic) int64_t hitCount;
+/// 累计未命中次数 / Cumulative misses.
 @property (nonatomic) int64_t missCount;
+/// 累计淘汰次数 / Cumulative evictions.
 @property (nonatomic) int64_t evictionCount;
+/// 分标签字节分布 / Bytes grouped by tag.
 @property (nonatomic, copy) NSDictionary<id <NSCopying>, NSObject *> * _Nonnull bytesByTag;
 - (nonnull instancetype)init SWIFT_UNAVAILABLE;
 + (nonnull instancetype)new SWIFT_UNAVAILABLE_MSG("-init is unavailable");
 @end
 
+/// 传输层下载进度事件状态枚举。
+/// Wire enum describing the lifecycle state of a download progress event.
 typedef SWIFT_ENUM(NSInteger, WireCacheTransferState, closed) {
+/// 已启动 / Download started.
   WireCacheTransferStateStarted = 0,
+/// 传输进行中 / Download in progress.
   WireCacheTransferStateInProgress = 1,
+/// 缓存命中或 304 重校验完成 / Cache hit or 304 revalidated.
   WireCacheTransferStateCacheHit = 2,
+/// 下载并提交完成 / Download completed and committed.
   WireCacheTransferStateCompleted = 3,
-  WireCacheTransferStateCanceled = 4,
-  WireCacheTransferStateFailed = 5,
+/// 已暂停并保留断点 / Download paused with checkpoint preserved.
+  WireCacheTransferStatePaused = 4,
+/// 已取消 / Download canceled.
+  WireCacheTransferStateCanceled = 5,
+/// 下载或校验失败 / Download or checksum verification failed.
+  WireCacheTransferStateFailed = 6,
 };
 
 #endif // defined(__OBJC__)

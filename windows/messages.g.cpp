@@ -332,7 +332,16 @@ WireCacheManagerConfig::WireCacheManagerConfig(
   int64_t read_timeout_ms,
   const EncodableMap& default_headers,
   bool respect_http_cache_headers,
-  bool auto_trim_on_write)
+  bool auto_trim_on_write,
+  bool enable_chunked_download,
+  int64_t chunk_download_threads,
+  int64_t min_chunked_download_bytes,
+  int64_t chunk_size_bytes,
+  bool enable_resumable_download,
+  int64_t max_chunk_retries,
+  int64_t chunk_retry_delay_ms,
+  int64_t incomplete_download_ttl_seconds,
+  int64_t max_total_download_connections)
  : max_disk_cache_bytes_(max_disk_cache_bytes),
     max_entries_(max_entries),
     default_ttl_seconds_(default_ttl_seconds),
@@ -343,7 +352,16 @@ WireCacheManagerConfig::WireCacheManagerConfig(
     read_timeout_ms_(read_timeout_ms),
     default_headers_(default_headers),
     respect_http_cache_headers_(respect_http_cache_headers),
-    auto_trim_on_write_(auto_trim_on_write) {}
+    auto_trim_on_write_(auto_trim_on_write),
+    enable_chunked_download_(enable_chunked_download),
+    chunk_download_threads_(chunk_download_threads),
+    min_chunked_download_bytes_(min_chunked_download_bytes),
+    chunk_size_bytes_(chunk_size_bytes),
+    enable_resumable_download_(enable_resumable_download),
+    max_chunk_retries_(max_chunk_retries),
+    chunk_retry_delay_ms_(chunk_retry_delay_ms),
+    incomplete_download_ttl_seconds_(incomplete_download_ttl_seconds),
+    max_total_download_connections_(max_total_download_connections) {}
 
 int64_t WireCacheManagerConfig::max_disk_cache_bytes() const {
   return max_disk_cache_bytes_;
@@ -444,9 +462,90 @@ void WireCacheManagerConfig::set_auto_trim_on_write(bool value_arg) {
 }
 
 
+bool WireCacheManagerConfig::enable_chunked_download() const {
+  return enable_chunked_download_;
+}
+
+void WireCacheManagerConfig::set_enable_chunked_download(bool value_arg) {
+  enable_chunked_download_ = value_arg;
+}
+
+
+int64_t WireCacheManagerConfig::chunk_download_threads() const {
+  return chunk_download_threads_;
+}
+
+void WireCacheManagerConfig::set_chunk_download_threads(int64_t value_arg) {
+  chunk_download_threads_ = value_arg;
+}
+
+
+int64_t WireCacheManagerConfig::min_chunked_download_bytes() const {
+  return min_chunked_download_bytes_;
+}
+
+void WireCacheManagerConfig::set_min_chunked_download_bytes(int64_t value_arg) {
+  min_chunked_download_bytes_ = value_arg;
+}
+
+
+int64_t WireCacheManagerConfig::chunk_size_bytes() const {
+  return chunk_size_bytes_;
+}
+
+void WireCacheManagerConfig::set_chunk_size_bytes(int64_t value_arg) {
+  chunk_size_bytes_ = value_arg;
+}
+
+
+bool WireCacheManagerConfig::enable_resumable_download() const {
+  return enable_resumable_download_;
+}
+
+void WireCacheManagerConfig::set_enable_resumable_download(bool value_arg) {
+  enable_resumable_download_ = value_arg;
+}
+
+
+int64_t WireCacheManagerConfig::max_chunk_retries() const {
+  return max_chunk_retries_;
+}
+
+void WireCacheManagerConfig::set_max_chunk_retries(int64_t value_arg) {
+  max_chunk_retries_ = value_arg;
+}
+
+
+int64_t WireCacheManagerConfig::chunk_retry_delay_ms() const {
+  return chunk_retry_delay_ms_;
+}
+
+void WireCacheManagerConfig::set_chunk_retry_delay_ms(int64_t value_arg) {
+  chunk_retry_delay_ms_ = value_arg;
+}
+
+
+int64_t WireCacheManagerConfig::incomplete_download_ttl_seconds() const {
+  return incomplete_download_ttl_seconds_;
+}
+
+void WireCacheManagerConfig::set_incomplete_download_ttl_seconds(int64_t value_arg) {
+  incomplete_download_ttl_seconds_ = value_arg;
+}
+
+
+int64_t WireCacheManagerConfig::max_total_download_connections() const {
+  return max_total_download_connections_;
+}
+
+void WireCacheManagerConfig::set_max_total_download_connections(int64_t value_arg) {
+  max_total_download_connections_ = value_arg;
+}
+
+
 EncodableList WireCacheManagerConfig::ToEncodableList() const {
   EncodableList list;
-  list.reserve(11);
+  list.reserve(20);
   list.push_back(EncodableValue(max_disk_cache_bytes_));
   list.push_back(EncodableValue(max_entries_));
   list.push_back(EncodableValue(default_ttl_seconds_));
@@ -458,6 +557,15 @@ EncodableList WireCacheManagerConfig::ToEncodableList() const {
   list.push_back(EncodableValue(default_headers_));
   list.push_back(EncodableValue(respect_http_cache_headers_));
   list.push_back(EncodableValue(auto_trim_on_write_));
+  list.push_back(EncodableValue(enable_chunked_download_));
+  list.push_back(EncodableValue(chunk_download_threads_));
+  list.push_back(EncodableValue(min_chunked_download_bytes_));
+  list.push_back(EncodableValue(chunk_size_bytes_));
+  list.push_back(EncodableValue(enable_resumable_download_));
+  list.push_back(EncodableValue(max_chunk_retries_));
+  list.push_back(EncodableValue(chunk_retry_delay_ms_));
+  list.push_back(EncodableValue(incomplete_download_ttl_seconds_));
+  list.push_back(EncodableValue(max_total_download_connections_));
   return list;
 }
 
@@ -473,12 +581,21 @@ WireCacheManagerConfig WireCacheManagerConfig::FromEncodableList(const Encodable
     std::get<int64_t>(list[7]),
     std::get<EncodableMap>(list[8]),
     std::get<bool>(list[9]),
-    std::get<bool>(list[10]));
+    std::get<bool>(list[10]),
+    std::get<bool>(list[11]),
+    std::get<int64_t>(list[12]),
+    std::get<int64_t>(list[13]),
+    std::get<int64_t>(list[14]),
+    std::get<bool>(list[15]),
+    std::get<int64_t>(list[16]),
+    std::get<int64_t>(list[17]),
+    std::get<int64_t>(list[18]),
+    std::get<int64_t>(list[19]));
   return decoded;
 }
 
 bool WireCacheManagerConfig::operator==(const WireCacheManagerConfig& other) const {
-  return PigeonInternalDeepEquals(max_disk_cache_bytes_, other.max_disk_cache_bytes_) && PigeonInternalDeepEquals(max_entries_, other.max_entries_) && PigeonInternalDeepEquals(default_ttl_seconds_, other.default_ttl_seconds_) && PigeonInternalDeepEquals(eviction_policy_, other.eviction_policy_) && PigeonInternalDeepEquals(cache_subdirectory_, other.cache_subdirectory_) && PigeonInternalDeepEquals(max_concurrent_downloads_, other.max_concurrent_downloads_) && PigeonInternalDeepEquals(connect_timeout_ms_, other.connect_timeout_ms_) && PigeonInternalDeepEquals(read_timeout_ms_, other.read_timeout_ms_) && PigeonInternalDeepEquals(default_headers_, other.default_headers_) && PigeonInternalDeepEquals(respect_http_cache_headers_, other.respect_http_cache_headers_) && PigeonInternalDeepEquals(auto_trim_on_write_, other.auto_trim_on_write_);
+  return PigeonInternalDeepEquals(max_disk_cache_bytes_, other.max_disk_cache_bytes_) && PigeonInternalDeepEquals(max_entries_, other.max_entries_) && PigeonInternalDeepEquals(default_ttl_seconds_, other.default_ttl_seconds_) && PigeonInternalDeepEquals(eviction_policy_, other.eviction_policy_) && PigeonInternalDeepEquals(cache_subdirectory_, other.cache_subdirectory_) && PigeonInternalDeepEquals(max_concurrent_downloads_, other.max_concurrent_downloads_) && PigeonInternalDeepEquals(connect_timeout_ms_, other.connect_timeout_ms_) && PigeonInternalDeepEquals(read_timeout_ms_, other.read_timeout_ms_) && PigeonInternalDeepEquals(default_headers_, other.default_headers_) && PigeonInternalDeepEquals(respect_http_cache_headers_, other.respect_http_cache_headers_) && PigeonInternalDeepEquals(auto_trim_on_write_, other.auto_trim_on_write_) && PigeonInternalDeepEquals(enable_chunked_download_, other.enable_chunked_download_) && PigeonInternalDeepEquals(chunk_download_threads_, other.chunk_download_threads_) && PigeonInternalDeepEquals(min_chunked_download_bytes_, other.min_chunked_download_bytes_) && PigeonInternalDeepEquals(chunk_size_bytes_, other.chunk_size_bytes_) && PigeonInternalDeepEquals(enable_resumable_download_, other.enable_resumable_download_) && PigeonInternalDeepEquals(max_chunk_retries_, other.max_chunk_retries_) && PigeonInternalDeepEquals(chunk_retry_delay_ms_, other.chunk_retry_delay_ms_) && PigeonInternalDeepEquals(incomplete_download_ttl_seconds_, other.incomplete_download_ttl_seconds_) && PigeonInternalDeepEquals(max_total_download_connections_, other.max_total_download_connections_);
 }
 
 bool WireCacheManagerConfig::operator!=(const WireCacheManagerConfig& other) const {
@@ -498,6 +615,15 @@ size_t WireCacheManagerConfig::Hash() const {
   result = result * 31 + PigeonInternalDeepHash(default_headers_);
   result = result * 31 + PigeonInternalDeepHash(respect_http_cache_headers_);
   result = result * 31 + PigeonInternalDeepHash(auto_trim_on_write_);
+  result = result * 31 + PigeonInternalDeepHash(enable_chunked_download_);
+  result = result * 31 + PigeonInternalDeepHash(chunk_download_threads_);
+  result = result * 31 + PigeonInternalDeepHash(min_chunked_download_bytes_);
+  result = result * 31 + PigeonInternalDeepHash(chunk_size_bytes_);
+  result = result * 31 + PigeonInternalDeepHash(enable_resumable_download_);
+  result = result * 31 + PigeonInternalDeepHash(max_chunk_retries_);
+  result = result * 31 + PigeonInternalDeepHash(chunk_retry_delay_ms_);
+  result = result * 31 + PigeonInternalDeepHash(incomplete_download_ttl_seconds_);
+  result = result * 31 + PigeonInternalDeepHash(max_total_download_connections_);
   return result;
 }
 
@@ -527,6 +653,24 @@ std::ostream& operator<<(
   os << PigeonInternalToString(obj.respect_http_cache_headers_);
   os << ", auto_trim_on_write: ";
   os << PigeonInternalToString(obj.auto_trim_on_write_);
+  os << ", enable_chunked_download: ";
+  os << PigeonInternalToString(obj.enable_chunked_download_);
+  os << ", chunk_download_threads: ";
+  os << PigeonInternalToString(obj.chunk_download_threads_);
+  os << ", min_chunked_download_bytes: ";
+  os << PigeonInternalToString(obj.min_chunked_download_bytes_);
+  os << ", chunk_size_bytes: ";
+  os << PigeonInternalToString(obj.chunk_size_bytes_);
+  os << ", enable_resumable_download: ";
+  os << PigeonInternalToString(obj.enable_resumable_download_);
+  os << ", max_chunk_retries: ";
+  os << PigeonInternalToString(obj.max_chunk_retries_);
+  os << ", chunk_retry_delay_ms: ";
+  os << PigeonInternalToString(obj.chunk_retry_delay_ms_);
+  os << ", incomplete_download_ttl_seconds: ";
+  os << PigeonInternalToString(obj.incomplete_download_ttl_seconds_);
+  os << ", max_total_download_connections: ";
+  os << PigeonInternalToString(obj.max_total_download_connections_);
   os << ")";
   return os;
 }
@@ -562,7 +706,11 @@ WireCacheRequest::WireCacheRequest(
   bool fallback_to_cache_on_error,
   bool pinned,
   const WireCacheChecksumAlgorithm& checksum_algorithm,
-  const std::string* expected_checksum)
+  const std::string* expected_checksum,
+  const bool* enable_chunked_download,
+  const int64_t* chunk_download_threads,
+  const int64_t* chunk_size_bytes,
+  const bool* enable_resumable_download)
  : url_(url),
     custom_key_(custom_key ? std::optional<std::string>(*custom_key) : std::nullopt),
     tag_(tag ? std::optional<std::string>(*tag) : std::nullopt),
@@ -573,7 +721,11 @@ WireCacheRequest::WireCacheRequest(
     fallback_to_cache_on_error_(fallback_to_cache_on_error),
     pinned_(pinned),
     checksum_algorithm_(checksum_algorithm),
-    expected_checksum_(expected_checksum ? std::optional<std::string>(*expected_checksum) : std::nullopt) {}
+    expected_checksum_(expected_checksum ? std::optional<std::string>(*expected_checksum) : std::nullopt),
+    enable_chunked_download_(enable_chunked_download ? std::optional<bool>(*enable_chunked_download) : std::nullopt),
+    chunk_download_threads_(chunk_download_threads ? std::optional<int64_t>(*chunk_download_threads) : std::nullopt),
+    chunk_size_bytes_(chunk_size_bytes ? std::optional<int64_t>(*chunk_size_bytes) : std::nullopt),
+    enable_resumable_download_(enable_resumable_download ? std::optional<bool>(*enable_resumable_download) : std::nullopt) {}
 
 const std::string& WireCacheRequest::url() const {
   return url_;
@@ -694,9 +846,61 @@ void WireCacheRequest::set_expected_checksum(std::string_view value_arg) {
 }
 
 
+const bool* WireCacheRequest::enable_chunked_download() const {
+  return enable_chunked_download_ ? &(*enable_chunked_download_) : nullptr;
+}
+
+void WireCacheRequest::set_enable_chunked_download(const bool* value_arg) {
+  enable_chunked_download_ = value_arg ? std::optional<bool>(*value_arg) : std::nullopt;
+}
+
+void WireCacheRequest::set_enable_chunked_download(bool value_arg) {
+  enable_chunked_download_ = value_arg;
+}
+
+
+const int64_t* WireCacheRequest::chunk_download_threads() const {
+  return chunk_download_threads_ ? &(*chunk_download_threads_) : nullptr;
+}
+
+void WireCacheRequest::set_chunk_download_threads(const int64_t* value_arg) {
+  chunk_download_threads_ = value_arg ? std::optional<int64_t>(*value_arg) : std::nullopt;
+}
+
+void WireCacheRequest::set_chunk_download_threads(int64_t value_arg) {
+  chunk_download_threads_ = value_arg;
+}
+
+
+const int64_t* WireCacheRequest::chunk_size_bytes() const {
+  return chunk_size_bytes_ ? &(*chunk_size_bytes_) : nullptr;
+}
+
+void WireCacheRequest::set_chunk_size_bytes(const int64_t* value_arg) {
+  chunk_size_bytes_ = value_arg ? std::optional<int64_t>(*value_arg) : std::nullopt;
+}
+
+void WireCacheRequest::set_chunk_size_bytes(int64_t value_arg) {
+  chunk_size_bytes_ = value_arg;
+}
+
+
+const bool* WireCacheRequest::enable_resumable_download() const {
+  return enable_resumable_download_ ? &(*enable_resumable_download_) : nullptr;
+}
+
+void WireCacheRequest::set_enable_resumable_download(const bool* value_arg) {
+  enable_resumable_download_ = value_arg ? std::optional<bool>(*value_arg) : std::nullopt;
+}
+
+void WireCacheRequest::set_enable_resumable_download(bool value_arg) {
+  enable_resumable_download_ = value_arg;
+}
+
+
 EncodableList WireCacheRequest::ToEncodableList() const {
   EncodableList list;
-  list.reserve(11);
+  list.reserve(15);
   list.push_back(EncodableValue(url_));
   list.push_back(custom_key_ ? EncodableValue(*custom_key_) : EncodableValue());
   list.push_back(tag_ ? EncodableValue(*tag_) : EncodableValue());
@@ -708,6 +912,10 @@ EncodableList WireCacheRequest::ToEncodableList() const {
   list.push_back(EncodableValue(pinned_));
   list.push_back(CustomEncodableValue(checksum_algorithm_));
   list.push_back(expected_checksum_ ? EncodableValue(*expected_checksum_) : EncodableValue());
+  list.push_back(enable_chunked_download_ ? EncodableValue(*enable_chunked_download_) : EncodableValue());
+  list.push_back(chunk_download_threads_ ? EncodableValue(*chunk_download_threads_) : EncodableValue());
+  list.push_back(chunk_size_bytes_ ? EncodableValue(*chunk_size_bytes_) : EncodableValue());
+  list.push_back(enable_resumable_download_ ? EncodableValue(*enable_resumable_download_) : EncodableValue());
   return list;
 }
 
@@ -739,11 +947,27 @@ WireCacheRequest WireCacheRequest::FromEncodableList(const EncodableList& list) 
   if (!encodable_expected_checksum.IsNull()) {
     decoded.set_expected_checksum(std::get<std::string>(encodable_expected_checksum));
   }
+  auto& encodable_enable_chunked_download = list[11];
+  if (!encodable_enable_chunked_download.IsNull()) {
+    decoded.set_enable_chunked_download(std::get<bool>(encodable_enable_chunked_download));
+  }
+  auto& encodable_chunk_download_threads = list[12];
+  if (!encodable_chunk_download_threads.IsNull()) {
+    decoded.set_chunk_download_threads(std::get<int64_t>(encodable_chunk_download_threads));
+  }
+  auto& encodable_chunk_size_bytes = list[13];
+  if (!encodable_chunk_size_bytes.IsNull()) {
+    decoded.set_chunk_size_bytes(std::get<int64_t>(encodable_chunk_size_bytes));
+  }
+  auto& encodable_enable_resumable_download = list[14];
+  if (!encodable_enable_resumable_download.IsNull()) {
+    decoded.set_enable_resumable_download(std::get<bool>(encodable_enable_resumable_download));
+  }
   return decoded;
 }
 
 bool WireCacheRequest::operator==(const WireCacheRequest& other) const {
-  return PigeonInternalDeepEquals(url_, other.url_) && PigeonInternalDeepEquals(custom_key_, other.custom_key_) && PigeonInternalDeepEquals(tag_, other.tag_) && PigeonInternalDeepEquals(file_extension_, other.file_extension_) && PigeonInternalDeepEquals(headers_, other.headers_) && PigeonInternalDeepEquals(ttl_seconds_, other.ttl_seconds_) && PigeonInternalDeepEquals(force_refresh_, other.force_refresh_) && PigeonInternalDeepEquals(fallback_to_cache_on_error_, other.fallback_to_cache_on_error_) && PigeonInternalDeepEquals(pinned_, other.pinned_) && PigeonInternalDeepEquals(checksum_algorithm_, other.checksum_algorithm_) && PigeonInternalDeepEquals(expected_checksum_, other.expected_checksum_);
+  return PigeonInternalDeepEquals(url_, other.url_) && PigeonInternalDeepEquals(custom_key_, other.custom_key_) && PigeonInternalDeepEquals(tag_, other.tag_) && PigeonInternalDeepEquals(file_extension_, other.file_extension_) && PigeonInternalDeepEquals(headers_, other.headers_) && PigeonInternalDeepEquals(ttl_seconds_, other.ttl_seconds_) && PigeonInternalDeepEquals(force_refresh_, other.force_refresh_) && PigeonInternalDeepEquals(fallback_to_cache_on_error_, other.fallback_to_cache_on_error_) && PigeonInternalDeepEquals(pinned_, other.pinned_) && PigeonInternalDeepEquals(checksum_algorithm_, other.checksum_algorithm_) && PigeonInternalDeepEquals(expected_checksum_, other.expected_checksum_) && PigeonInternalDeepEquals(enable_chunked_download_, other.enable_chunked_download_) && PigeonInternalDeepEquals(chunk_download_threads_, other.chunk_download_threads_) && PigeonInternalDeepEquals(chunk_size_bytes_, other.chunk_size_bytes_) && PigeonInternalDeepEquals(enable_resumable_download_, other.enable_resumable_download_);
 }
 
 bool WireCacheRequest::operator!=(const WireCacheRequest& other) const {
@@ -763,6 +987,10 @@ size_t WireCacheRequest::Hash() const {
   result = result * 31 + PigeonInternalDeepHash(pinned_);
   result = result * 31 + PigeonInternalDeepHash(checksum_algorithm_);
   result = result * 31 + PigeonInternalDeepHash(expected_checksum_);
+  result = result * 31 + PigeonInternalDeepHash(enable_chunked_download_);
+  result = result * 31 + PigeonInternalDeepHash(chunk_download_threads_);
+  result = result * 31 + PigeonInternalDeepHash(chunk_size_bytes_);
+  result = result * 31 + PigeonInternalDeepHash(enable_resumable_download_);
   return result;
 }
 
@@ -813,6 +1041,34 @@ std::ostream& operator<<(
   os << ", expected_checksum: ";
   if (obj.expected_checksum_) {
     os << PigeonInternalToString(*obj.expected_checksum_);
+  }
+  else {
+    os << "null";
+  }
+  os << ", enable_chunked_download: ";
+  if (obj.enable_chunked_download_) {
+    os << PigeonInternalToString(*obj.enable_chunked_download_);
+  }
+  else {
+    os << "null";
+  }
+  os << ", chunk_download_threads: ";
+  if (obj.chunk_download_threads_) {
+    os << PigeonInternalToString(*obj.chunk_download_threads_);
+  }
+  else {
+    os << "null";
+  }
+  os << ", chunk_size_bytes: ";
+  if (obj.chunk_size_bytes_) {
+    os << PigeonInternalToString(*obj.chunk_size_bytes_);
+  }
+  else {
+    os << "null";
+  }
+  os << ", enable_resumable_download: ";
+  if (obj.enable_resumable_download_) {
+    os << PigeonInternalToString(*obj.enable_resumable_download_);
   }
   else {
     os << "null";
@@ -1191,31 +1447,55 @@ size_t PigeonInternalDeepHash(const WireCacheEntry& v) {
 
 WireCacheFetchResult::WireCacheFetchResult(
   const WireCacheResultSource& source,
-  int64_t elapsed_ms)
+  int64_t elapsed_ms,
+  bool used_chunked_download,
+  bool resumed_from_partial,
+  int64_t chunk_count,
+  int64_t threads_used)
  : source_(source),
-    elapsed_ms_(elapsed_ms) {}
+    elapsed_ms_(elapsed_ms),
+    used_chunked_download_(used_chunked_download),
+    resumed_from_partial_(resumed_from_partial),
+    chunk_count_(chunk_count),
+    threads_used_(threads_used) {}
 
 WireCacheFetchResult::WireCacheFetchResult(
   const WireCacheEntry* entry,
   const WireCacheResultSource& source,
   const int64_t* http_status_code,
-  int64_t elapsed_ms)
+  int64_t elapsed_ms,
+  bool used_chunked_download,
+  bool resumed_from_partial,
+  int64_t chunk_count,
+  int64_t threads_used)
  : entry_(entry ? std::make_unique<WireCacheEntry>(*entry) : nullptr),
     source_(source),
     http_status_code_(http_status_code ? std::optional<int64_t>(*http_status_code) : std::nullopt),
-    elapsed_ms_(elapsed_ms) {}
+    elapsed_ms_(elapsed_ms),
+    used_chunked_download_(used_chunked_download),
+    resumed_from_partial_(resumed_from_partial),
+    chunk_count_(chunk_count),
+    threads_used_(threads_used) {}
 
 WireCacheFetchResult::WireCacheFetchResult(const WireCacheFetchResult& other)
  : entry_(other.entry_ ? std::make_unique<WireCacheEntry>(*other.entry_) : nullptr),
     source_(other.source_),
     http_status_code_(other.http_status_code_ ? std::optional<int64_t>(*other.http_status_code_) : std::nullopt),
-    elapsed_ms_(other.elapsed_ms_) {}
+    elapsed_ms_(other.elapsed_ms_),
+    used_chunked_download_(other.used_chunked_download_),
+    resumed_from_partial_(other.resumed_from_partial_),
+    chunk_count_(other.chunk_count_),
+    threads_used_(other.threads_used_) {}
 
 WireCacheFetchResult& WireCacheFetchResult::operator=(const WireCacheFetchResult& other) {
   entry_ = other.entry_ ? std::make_unique<WireCacheEntry>(*other.entry_) : nullptr;
   source_ = other.source_;
   http_status_code_ = other.http_status_code_;
   elapsed_ms_ = other.elapsed_ms_;
+  used_chunked_download_ = other.used_chunked_download_;
+  resumed_from_partial_ = other.resumed_from_partial_;
+  chunk_count_ = other.chunk_count_;
+  threads_used_ = other.threads_used_;
   return *this;
 }
 
@@ -1263,20 +1543,64 @@ void WireCacheFetchResult::set_elapsed_ms(int64_t value_arg) {
 }
 
 
+bool WireCacheFetchResult::used_chunked_download() const {
+  return used_chunked_download_;
+}
+
+void WireCacheFetchResult::set_used_chunked_download(bool value_arg) {
+  used_chunked_download_ = value_arg;
+}
+
+
+bool WireCacheFetchResult::resumed_from_partial() const {
+  return resumed_from_partial_;
+}
+
+void WireCacheFetchResult::set_resumed_from_partial(bool value_arg) {
+  resumed_from_partial_ = value_arg;
+}
+
+
+int64_t WireCacheFetchResult::chunk_count() const {
+  return chunk_count_;
+}
+
+void WireCacheFetchResult::set_chunk_count(int64_t value_arg) {
+  chunk_count_ = value_arg;
+}
+
+
+int64_t WireCacheFetchResult::threads_used() const {
+  return threads_used_;
+}
+
+void WireCacheFetchResult::set_threads_used(int64_t value_arg) {
+  threads_used_ = value_arg;
+}
+
+
 EncodableList WireCacheFetchResult::ToEncodableList() const {
   EncodableList list;
-  list.reserve(4);
+  list.reserve(8);
   list.push_back(entry_ ? CustomEncodableValue(*entry_) : EncodableValue());
   list.push_back(CustomEncodableValue(source_));
   list.push_back(http_status_code_ ? EncodableValue(*http_status_code_) : EncodableValue());
   list.push_back(EncodableValue(elapsed_ms_));
+  list.push_back(EncodableValue(used_chunked_download_));
+  list.push_back(EncodableValue(resumed_from_partial_));
+  list.push_back(EncodableValue(chunk_count_));
+  list.push_back(EncodableValue(threads_used_));
   return list;
 }
 
 WireCacheFetchResult WireCacheFetchResult::FromEncodableList(const EncodableList& list) {
   WireCacheFetchResult decoded(
     std::any_cast<const WireCacheResultSource&>(std::get<CustomEncodableValue>(list[1])),
-    std::get<int64_t>(list[3]));
+    std::get<int64_t>(list[3]),
+    std::get<bool>(list[4]),
+    std::get<bool>(list[5]),
+    std::get<int64_t>(list[6]),
+    std::get<int64_t>(list[7]));
   auto& encodable_entry = list[0];
   if (!encodable_entry.IsNull()) {
     decoded.set_entry(std::any_cast<const WireCacheEntry&>(std::get<CustomEncodableValue>(encodable_entry)));
@@ -1289,7 +1613,7 @@ WireCacheFetchResult WireCacheFetchResult::FromEncodableList(const EncodableList
 }
 
 bool WireCacheFetchResult::operator==(const WireCacheFetchResult& other) const {
-  return PigeonInternalDeepEquals(entry_, other.entry_) && PigeonInternalDeepEquals(source_, other.source_) && PigeonInternalDeepEquals(http_status_code_, other.http_status_code_) && PigeonInternalDeepEquals(elapsed_ms_, other.elapsed_ms_);
+  return PigeonInternalDeepEquals(entry_, other.entry_) && PigeonInternalDeepEquals(source_, other.source_) && PigeonInternalDeepEquals(http_status_code_, other.http_status_code_) && PigeonInternalDeepEquals(elapsed_ms_, other.elapsed_ms_) && PigeonInternalDeepEquals(used_chunked_download_, other.used_chunked_download_) && PigeonInternalDeepEquals(resumed_from_partial_, other.resumed_from_partial_) && PigeonInternalDeepEquals(chunk_count_, other.chunk_count_) && PigeonInternalDeepEquals(threads_used_, other.threads_used_);
 }
 
 bool WireCacheFetchResult::operator!=(const WireCacheFetchResult& other) const {
@@ -1302,6 +1626,10 @@ size_t WireCacheFetchResult::Hash() const {
   result = result * 31 + PigeonInternalDeepHash(source_);
   result = result * 31 + PigeonInternalDeepHash(http_status_code_);
   result = result * 31 + PigeonInternalDeepHash(elapsed_ms_);
+  result = result * 31 + PigeonInternalDeepHash(used_chunked_download_);
+  result = result * 31 + PigeonInternalDeepHash(resumed_from_partial_);
+  result = result * 31 + PigeonInternalDeepHash(chunk_count_);
+  result = result * 31 + PigeonInternalDeepHash(threads_used_);
   return result;
 }
 
@@ -1327,6 +1655,14 @@ std::ostream& operator<<(
   }
   os << ", elapsed_ms: ";
   os << PigeonInternalToString(obj.elapsed_ms_);
+  os << ", used_chunked_download: ";
+  os << PigeonInternalToString(obj.used_chunked_download_);
+  os << ", resumed_from_partial: ";
+  os << PigeonInternalToString(obj.resumed_from_partial_);
+  os << ", chunk_count: ";
+  os << PigeonInternalToString(obj.chunk_count_);
+  os << ", threads_used: ";
+  os << PigeonInternalToString(obj.threads_used_);
   os << ")";
   return os;
 }
@@ -1342,12 +1678,24 @@ WireCacheProgressEvent::WireCacheProgressEvent(
   const std::string& url,
   const WireCacheTransferState& state,
   int64_t bytes_received,
-  int64_t total_bytes)
+  int64_t total_bytes,
+  int64_t speed_bytes_per_second,
+  int64_t active_threads,
+  int64_t completed_chunks,
+  int64_t total_chunks,
+  bool is_chunked,
+  bool is_resumed)
  : key_(key),
     url_(url),
     state_(state),
     bytes_received_(bytes_received),
-    total_bytes_(total_bytes) {}
+    total_bytes_(total_bytes),
+    speed_bytes_per_second_(speed_bytes_per_second),
+    active_threads_(active_threads),
+    completed_chunks_(completed_chunks),
+    total_chunks_(total_chunks),
+    is_chunked_(is_chunked),
+    is_resumed_(is_resumed) {}
 
 WireCacheProgressEvent::WireCacheProgressEvent(
   const std::string& key,
@@ -1356,14 +1704,26 @@ WireCacheProgressEvent::WireCacheProgressEvent(
   int64_t bytes_received,
   int64_t total_bytes,
   const std::string* file_path,
-  const std::string* error_message)
+  const std::string* error_message,
+  int64_t speed_bytes_per_second,
+  int64_t active_threads,
+  int64_t completed_chunks,
+  int64_t total_chunks,
+  bool is_chunked,
+  bool is_resumed)
  : key_(key),
     url_(url),
     state_(state),
     bytes_received_(bytes_received),
     total_bytes_(total_bytes),
     file_path_(file_path ? std::optional<std::string>(*file_path) : std::nullopt),
-    error_message_(error_message ? std::optional<std::string>(*error_message) : std::nullopt) {}
+    error_message_(error_message ? std::optional<std::string>(*error_message) : std::nullopt),
+    speed_bytes_per_second_(speed_bytes_per_second),
+    active_threads_(active_threads),
+    completed_chunks_(completed_chunks),
+    total_chunks_(total_chunks),
+    is_chunked_(is_chunked),
+    is_resumed_(is_resumed) {}
 
 const std::string& WireCacheProgressEvent::key() const {
   return key_;
@@ -1436,9 +1796,63 @@ void WireCacheProgressEvent::set_error_message(std::string_view value_arg) {
 }
 
 
+int64_t WireCacheProgressEvent::speed_bytes_per_second() const {
+  return speed_bytes_per_second_;
+}
+
+void WireCacheProgressEvent::set_speed_bytes_per_second(int64_t value_arg) {
+  speed_bytes_per_second_ = value_arg;
+}
+
+
+int64_t WireCacheProgressEvent::active_threads() const {
+  return active_threads_;
+}
+
+void WireCacheProgressEvent::set_active_threads(int64_t value_arg) {
+  active_threads_ = value_arg;
+}
+
+
+int64_t WireCacheProgressEvent::completed_chunks() const {
+  return completed_chunks_;
+}
+
+void WireCacheProgressEvent::set_completed_chunks(int64_t value_arg) {
+  completed_chunks_ = value_arg;
+}
+
+
+int64_t WireCacheProgressEvent::total_chunks() const {
+  return total_chunks_;
+}
+
+void WireCacheProgressEvent::set_total_chunks(int64_t value_arg) {
+  total_chunks_ = value_arg;
+}
+
+
+bool WireCacheProgressEvent::is_chunked() const {
+  return is_chunked_;
+}
+
+void WireCacheProgressEvent::set_is_chunked(bool value_arg) {
+  is_chunked_ = value_arg;
+}
+
+
+bool WireCacheProgressEvent::is_resumed() const {
+  return is_resumed_;
+}
+
+void WireCacheProgressEvent::set_is_resumed(bool value_arg) {
+  is_resumed_ = value_arg;
+}
+
+
 EncodableList WireCacheProgressEvent::ToEncodableList() const {
   EncodableList list;
-  list.reserve(7);
+  list.reserve(13);
   list.push_back(EncodableValue(key_));
   list.push_back(EncodableValue(url_));
   list.push_back(CustomEncodableValue(state_));
@@ -1446,6 +1860,12 @@ EncodableList WireCacheProgressEvent::ToEncodableList() const {
   list.push_back(EncodableValue(total_bytes_));
   list.push_back(file_path_ ? EncodableValue(*file_path_) : EncodableValue());
   list.push_back(error_message_ ? EncodableValue(*error_message_) : EncodableValue());
+  list.push_back(EncodableValue(speed_bytes_per_second_));
+  list.push_back(EncodableValue(active_threads_));
+  list.push_back(EncodableValue(completed_chunks_));
+  list.push_back(EncodableValue(total_chunks_));
+  list.push_back(EncodableValue(is_chunked_));
+  list.push_back(EncodableValue(is_resumed_));
   return list;
 }
 
@@ -1455,7 +1875,13 @@ WireCacheProgressEvent WireCacheProgressEvent::FromEncodableList(const Encodable
     std::get<std::string>(list[1]),
     std::any_cast<const WireCacheTransferState&>(std::get<CustomEncodableValue>(list[2])),
     std::get<int64_t>(list[3]),
-    std::get<int64_t>(list[4]));
+    std::get<int64_t>(list[4]),
+    std::get<int64_t>(list[7]),
+    std::get<int64_t>(list[8]),
+    std::get<int64_t>(list[9]),
+    std::get<int64_t>(list[10]),
+    std::get<bool>(list[11]),
+    std::get<bool>(list[12]));
   auto& encodable_file_path = list[5];
   if (!encodable_file_path.IsNull()) {
     decoded.set_file_path(std::get<std::string>(encodable_file_path));
@@ -1468,7 +1894,7 @@ WireCacheProgressEvent WireCacheProgressEvent::FromEncodableList(const Encodable
 }
 
 bool WireCacheProgressEvent::operator==(const WireCacheProgressEvent& other) const {
-  return PigeonInternalDeepEquals(key_, other.key_) && PigeonInternalDeepEquals(url_, other.url_) && PigeonInternalDeepEquals(state_, other.state_) && PigeonInternalDeepEquals(bytes_received_, other.bytes_received_) && PigeonInternalDeepEquals(total_bytes_, other.total_bytes_) && PigeonInternalDeepEquals(file_path_, other.file_path_) && PigeonInternalDeepEquals(error_message_, other.error_message_);
+  return PigeonInternalDeepEquals(key_, other.key_) && PigeonInternalDeepEquals(url_, other.url_) && PigeonInternalDeepEquals(state_, other.state_) && PigeonInternalDeepEquals(bytes_received_, other.bytes_received_) && PigeonInternalDeepEquals(total_bytes_, other.total_bytes_) && PigeonInternalDeepEquals(file_path_, other.file_path_) && PigeonInternalDeepEquals(error_message_, other.error_message_) && PigeonInternalDeepEquals(speed_bytes_per_second_, other.speed_bytes_per_second_) && PigeonInternalDeepEquals(active_threads_, other.active_threads_) && PigeonInternalDeepEquals(completed_chunks_, other.completed_chunks_) && PigeonInternalDeepEquals(total_chunks_, other.total_chunks_) && PigeonInternalDeepEquals(is_chunked_, other.is_chunked_) && PigeonInternalDeepEquals(is_resumed_, other.is_resumed_);
 }
 
 bool WireCacheProgressEvent::operator!=(const WireCacheProgressEvent& other) const {
@@ -1484,6 +1910,12 @@ size_t WireCacheProgressEvent::Hash() const {
   result = result * 31 + PigeonInternalDeepHash(total_bytes_);
   result = result * 31 + PigeonInternalDeepHash(file_path_);
   result = result * 31 + PigeonInternalDeepHash(error_message_);
+  result = result * 31 + PigeonInternalDeepHash(speed_bytes_per_second_);
+  result = result * 31 + PigeonInternalDeepHash(active_threads_);
+  result = result * 31 + PigeonInternalDeepHash(completed_chunks_);
+  result = result * 31 + PigeonInternalDeepHash(total_chunks_);
+  result = result * 31 + PigeonInternalDeepHash(is_chunked_);
+  result = result * 31 + PigeonInternalDeepHash(is_resumed_);
   return result;
 }
 
@@ -1515,11 +1947,265 @@ std::ostream& operator<<(
   else {
     os << "null";
   }
+  os << ", speed_bytes_per_second: ";
+  os << PigeonInternalToString(obj.speed_bytes_per_second_);
+  os << ", active_threads: ";
+  os << PigeonInternalToString(obj.active_threads_);
+  os << ", completed_chunks: ";
+  os << PigeonInternalToString(obj.completed_chunks_);
+  os << ", total_chunks: ";
+  os << PigeonInternalToString(obj.total_chunks_);
+  os << ", is_chunked: ";
+  os << PigeonInternalToString(obj.is_chunked_);
+  os << ", is_resumed: ";
+  os << PigeonInternalToString(obj.is_resumed_);
   os << ")";
   return os;
 }
 
 size_t PigeonInternalDeepHash(const WireCacheProgressEvent& v) {
+  return v.Hash();
+}
+
+// WireCacheIncompleteDownload
+
+WireCacheIncompleteDownload::WireCacheIncompleteDownload(
+  const std::string& key,
+  const std::string& url,
+  int64_t total_bytes,
+  int64_t downloaded_bytes,
+  int64_t total_chunks,
+  int64_t completed_chunks,
+  int64_t updated_at_ms,
+  int64_t expires_at_ms)
+ : key_(key),
+    url_(url),
+    total_bytes_(total_bytes),
+    downloaded_bytes_(downloaded_bytes),
+    total_chunks_(total_chunks),
+    completed_chunks_(completed_chunks),
+    updated_at_ms_(updated_at_ms),
+    expires_at_ms_(expires_at_ms) {}
+
+WireCacheIncompleteDownload::WireCacheIncompleteDownload(
+  const std::string& key,
+  const std::string& url,
+  int64_t total_bytes,
+  int64_t downloaded_bytes,
+  int64_t total_chunks,
+  int64_t completed_chunks,
+  const std::string* e_tag,
+  const std::string* last_modified,
+  int64_t updated_at_ms,
+  int64_t expires_at_ms)
+ : key_(key),
+    url_(url),
+    total_bytes_(total_bytes),
+    downloaded_bytes_(downloaded_bytes),
+    total_chunks_(total_chunks),
+    completed_chunks_(completed_chunks),
+    e_tag_(e_tag ? std::optional<std::string>(*e_tag) : std::nullopt),
+    last_modified_(last_modified ? std::optional<std::string>(*last_modified) : std::nullopt),
+    updated_at_ms_(updated_at_ms),
+    expires_at_ms_(expires_at_ms) {}
+
+const std::string& WireCacheIncompleteDownload::key() const {
+  return key_;
+}
+
+void WireCacheIncompleteDownload::set_key(std::string_view value_arg) {
+  key_ = value_arg;
+}
+
+
+const std::string& WireCacheIncompleteDownload::url() const {
+  return url_;
+}
+
+void WireCacheIncompleteDownload::set_url(std::string_view value_arg) {
+  url_ = value_arg;
+}
+
+
+int64_t WireCacheIncompleteDownload::total_bytes() const {
+  return total_bytes_;
+}
+
+void WireCacheIncompleteDownload::set_total_bytes(int64_t value_arg) {
+  total_bytes_ = value_arg;
+}
+
+
+int64_t WireCacheIncompleteDownload::downloaded_bytes() const {
+  return downloaded_bytes_;
+}
+
+void WireCacheIncompleteDownload::set_downloaded_bytes(int64_t value_arg) {
+  downloaded_bytes_ = value_arg;
+}
+
+
+int64_t WireCacheIncompleteDownload::total_chunks() const {
+  return total_chunks_;
+}
+
+void WireCacheIncompleteDownload::set_total_chunks(int64_t value_arg) {
+  total_chunks_ = value_arg;
+}
+
+
+int64_t WireCacheIncompleteDownload::completed_chunks() const {
+  return completed_chunks_;
+}
+
+void WireCacheIncompleteDownload::set_completed_chunks(int64_t value_arg) {
+  completed_chunks_ = value_arg;
+}
+
+
+const std::string* WireCacheIncompleteDownload::e_tag() const {
+  return e_tag_ ? &(*e_tag_) : nullptr;
+}
+
+void WireCacheIncompleteDownload::set_e_tag(const std::string_view* value_arg) {
+  e_tag_ = value_arg ? std::optional<std::string>(*value_arg) : std::nullopt;
+}
+
+void WireCacheIncompleteDownload::set_e_tag(std::string_view value_arg) {
+  e_tag_ = value_arg;
+}
+
+
+const std::string* WireCacheIncompleteDownload::last_modified() const {
+  return last_modified_ ? &(*last_modified_) : nullptr;
+}
+
+void WireCacheIncompleteDownload::set_last_modified(const std::string_view* value_arg) {
+  last_modified_ = value_arg ? std::optional<std::string>(*value_arg) : std::nullopt;
+}
+
+void WireCacheIncompleteDownload::set_last_modified(std::string_view value_arg) {
+  last_modified_ = value_arg;
+}
+
+
+int64_t WireCacheIncompleteDownload::updated_at_ms() const {
+  return updated_at_ms_;
+}
+
+void WireCacheIncompleteDownload::set_updated_at_ms(int64_t value_arg) {
+  updated_at_ms_ = value_arg;
+}
+
+
+int64_t WireCacheIncompleteDownload::expires_at_ms() const {
+  return expires_at_ms_;
+}
+
+void WireCacheIncompleteDownload::set_expires_at_ms(int64_t value_arg) {
+  expires_at_ms_ = value_arg;
+}
+
+
+EncodableList WireCacheIncompleteDownload::ToEncodableList() const {
+  EncodableList list;
+  list.reserve(10);
+  list.push_back(EncodableValue(key_));
+  list.push_back(EncodableValue(url_));
+  list.push_back(EncodableValue(total_bytes_));
+  list.push_back(EncodableValue(downloaded_bytes_));
+  list.push_back(EncodableValue(total_chunks_));
+  list.push_back(EncodableValue(completed_chunks_));
+  list.push_back(e_tag_ ? EncodableValue(*e_tag_) : EncodableValue());
+  list.push_back(last_modified_ ? EncodableValue(*last_modified_) : EncodableValue());
+  list.push_back(EncodableValue(updated_at_ms_));
+  list.push_back(EncodableValue(expires_at_ms_));
+  return list;
+}
+
+WireCacheIncompleteDownload WireCacheIncompleteDownload::FromEncodableList(const EncodableList& list) {
+  WireCacheIncompleteDownload decoded(
+    std::get<std::string>(list[0]),
+    std::get<std::string>(list[1]),
+    std::get<int64_t>(list[2]),
+    std::get<int64_t>(list[3]),
+    std::get<int64_t>(list[4]),
+    std::get<int64_t>(list[5]),
+    std::get<int64_t>(list[8]),
+    std::get<int64_t>(list[9]));
+  auto& encodable_e_tag = list[6];
+  if (!encodable_e_tag.IsNull()) {
+    decoded.set_e_tag(std::get<std::string>(encodable_e_tag));
+  }
+  auto& encodable_last_modified = list[7];
+  if (!encodable_last_modified.IsNull()) {
+    decoded.set_last_modified(std::get<std::string>(encodable_last_modified));
+  }
+  return decoded;
+}
+
+bool WireCacheIncompleteDownload::operator==(const WireCacheIncompleteDownload& other) const {
+  return PigeonInternalDeepEquals(key_, other.key_) && PigeonInternalDeepEquals(url_, other.url_) && PigeonInternalDeepEquals(total_bytes_, other.total_bytes_) && PigeonInternalDeepEquals(downloaded_bytes_, other.downloaded_bytes_) && PigeonInternalDeepEquals(total_chunks_, other.total_chunks_) && PigeonInternalDeepEquals(completed_chunks_, other.completed_chunks_) && PigeonInternalDeepEquals(e_tag_, other.e_tag_) && PigeonInternalDeepEquals(last_modified_, other.last_modified_) && PigeonInternalDeepEquals(updated_at_ms_, other.updated_at_ms_) && PigeonInternalDeepEquals(expires_at_ms_, other.expires_at_ms_);
+}
+
+bool WireCacheIncompleteDownload::operator!=(const WireCacheIncompleteDownload& other) const {
+  return !(*this == other);
+}
+
+size_t WireCacheIncompleteDownload::Hash() const {
+  size_t result = 1;
+  result = result * 31 + PigeonInternalDeepHash(key_);
+  result = result * 31 + PigeonInternalDeepHash(url_);
+  result = result * 31 + PigeonInternalDeepHash(total_bytes_);
+  result = result * 31 + PigeonInternalDeepHash(downloaded_bytes_);
+  result = result * 31 + PigeonInternalDeepHash(total_chunks_);
+  result = result * 31 + PigeonInternalDeepHash(completed_chunks_);
+  result = result * 31 + PigeonInternalDeepHash(e_tag_);
+  result = result * 31 + PigeonInternalDeepHash(last_modified_);
+  result = result * 31 + PigeonInternalDeepHash(updated_at_ms_);
+  result = result * 31 + PigeonInternalDeepHash(expires_at_ms_);
+  return result;
+}
+
+std::ostream& operator<<(
+  std::ostream& os,
+  const WireCacheIncompleteDownload& obj) {
+  os << "WireCacheIncompleteDownload(";
+  os << "key: ";
+  os << PigeonInternalToString(obj.key_);
+  os << ", url: ";
+  os << PigeonInternalToString(obj.url_);
+  os << ", total_bytes: ";
+  os << PigeonInternalToString(obj.total_bytes_);
+  os << ", downloaded_bytes: ";
+  os << PigeonInternalToString(obj.downloaded_bytes_);
+  os << ", total_chunks: ";
+  os << PigeonInternalToString(obj.total_chunks_);
+  os << ", completed_chunks: ";
+  os << PigeonInternalToString(obj.completed_chunks_);
+  os << ", e_tag: ";
+  if (obj.e_tag_) {
+    os << PigeonInternalToString(*obj.e_tag_);
+  }
+  else {
+    os << "null";
+  }
+  os << ", last_modified: ";
+  if (obj.last_modified_) {
+    os << PigeonInternalToString(*obj.last_modified_);
+  }
+  else {
+    os << "null";
+  }
+  os << ", updated_at_ms: ";
+  os << PigeonInternalToString(obj.updated_at_ms_);
+  os << ", expires_at_ms: ";
+  os << PigeonInternalToString(obj.expires_at_ms_);
+  os << ")";
+  return os;
+}
+
+size_t PigeonInternalDeepHash(const WireCacheIncompleteDownload& v) {
   return v.Hash();
 }
 
@@ -1732,14 +2418,18 @@ WireCachePlatformCapabilities::WireCachePlatformCapabilities(
   bool supports_native_crypto_hash,
   bool supports_low_disk_space_notifications,
   const std::string& storage_mechanism,
-  const std::string& default_cache_root_path)
+  const std::string& default_cache_root_path,
+  bool supports_chunked_download,
+  bool supports_resumable_download)
  : platform_name_(platform_name),
     supports_file_system_paths_(supports_file_system_paths),
     supports_conditional_http_revalidation_(supports_conditional_http_revalidation),
     supports_native_crypto_hash_(supports_native_crypto_hash),
     supports_low_disk_space_notifications_(supports_low_disk_space_notifications),
     storage_mechanism_(storage_mechanism),
-    default_cache_root_path_(default_cache_root_path) {}
+    default_cache_root_path_(default_cache_root_path),
+    supports_chunked_download_(supports_chunked_download),
+    supports_resumable_download_(supports_resumable_download) {}
 
 const std::string& WireCachePlatformCapabilities::platform_name() const {
   return platform_name_;
@@ -1804,9 +2494,27 @@ void WireCachePlatformCapabilities::set_default_cache_root_path(std::string_view
 }
 
 
+bool WireCachePlatformCapabilities::supports_chunked_download() const {
+  return supports_chunked_download_;
+}
+
+void WireCachePlatformCapabilities::set_supports_chunked_download(bool value_arg) {
+  supports_chunked_download_ = value_arg;
+}
+
+
+bool WireCachePlatformCapabilities::supports_resumable_download() const {
+  return supports_resumable_download_;
+}
+
+void WireCachePlatformCapabilities::set_supports_resumable_download(bool value_arg) {
+  supports_resumable_download_ = value_arg;
+}
+
+
 EncodableList WireCachePlatformCapabilities::ToEncodableList() const {
   EncodableList list;
-  list.reserve(7);
+  list.reserve(9);
   list.push_back(EncodableValue(platform_name_));
   list.push_back(EncodableValue(supports_file_system_paths_));
   list.push_back(EncodableValue(supports_conditional_http_revalidation_));
@@ -1814,6 +2522,8 @@ EncodableList WireCachePlatformCapabilities::ToEncodableList() const {
   list.push_back(EncodableValue(supports_low_disk_space_notifications_));
   list.push_back(EncodableValue(storage_mechanism_));
   list.push_back(EncodableValue(default_cache_root_path_));
+  list.push_back(EncodableValue(supports_chunked_download_));
+  list.push_back(EncodableValue(supports_resumable_download_));
   return list;
 }
 
@@ -1825,12 +2535,14 @@ WireCachePlatformCapabilities WireCachePlatformCapabilities::FromEncodableList(c
     std::get<bool>(list[3]),
     std::get<bool>(list[4]),
     std::get<std::string>(list[5]),
-    std::get<std::string>(list[6]));
+    std::get<std::string>(list[6]),
+    std::get<bool>(list[7]),
+    std::get<bool>(list[8]));
   return decoded;
 }
 
 bool WireCachePlatformCapabilities::operator==(const WireCachePlatformCapabilities& other) const {
-  return PigeonInternalDeepEquals(platform_name_, other.platform_name_) && PigeonInternalDeepEquals(supports_file_system_paths_, other.supports_file_system_paths_) && PigeonInternalDeepEquals(supports_conditional_http_revalidation_, other.supports_conditional_http_revalidation_) && PigeonInternalDeepEquals(supports_native_crypto_hash_, other.supports_native_crypto_hash_) && PigeonInternalDeepEquals(supports_low_disk_space_notifications_, other.supports_low_disk_space_notifications_) && PigeonInternalDeepEquals(storage_mechanism_, other.storage_mechanism_) && PigeonInternalDeepEquals(default_cache_root_path_, other.default_cache_root_path_);
+  return PigeonInternalDeepEquals(platform_name_, other.platform_name_) && PigeonInternalDeepEquals(supports_file_system_paths_, other.supports_file_system_paths_) && PigeonInternalDeepEquals(supports_conditional_http_revalidation_, other.supports_conditional_http_revalidation_) && PigeonInternalDeepEquals(supports_native_crypto_hash_, other.supports_native_crypto_hash_) && PigeonInternalDeepEquals(supports_low_disk_space_notifications_, other.supports_low_disk_space_notifications_) && PigeonInternalDeepEquals(storage_mechanism_, other.storage_mechanism_) && PigeonInternalDeepEquals(default_cache_root_path_, other.default_cache_root_path_) && PigeonInternalDeepEquals(supports_chunked_download_, other.supports_chunked_download_) && PigeonInternalDeepEquals(supports_resumable_download_, other.supports_resumable_download_);
 }
 
 bool WireCachePlatformCapabilities::operator!=(const WireCachePlatformCapabilities& other) const {
@@ -1846,6 +2558,8 @@ size_t WireCachePlatformCapabilities::Hash() const {
   result = result * 31 + PigeonInternalDeepHash(supports_low_disk_space_notifications_);
   result = result * 31 + PigeonInternalDeepHash(storage_mechanism_);
   result = result * 31 + PigeonInternalDeepHash(default_cache_root_path_);
+  result = result * 31 + PigeonInternalDeepHash(supports_chunked_download_);
+  result = result * 31 + PigeonInternalDeepHash(supports_resumable_download_);
   return result;
 }
 
@@ -1867,6 +2581,10 @@ std::ostream& operator<<(
   os << PigeonInternalToString(obj.storage_mechanism_);
   os << ", default_cache_root_path: ";
   os << PigeonInternalToString(obj.default_cache_root_path_);
+  os << ", supports_chunked_download: ";
+  os << PigeonInternalToString(obj.supports_chunked_download_);
+  os << ", supports_resumable_download: ";
+  os << PigeonInternalToString(obj.supports_resumable_download_);
   os << ")";
   return os;
 }
@@ -1918,9 +2636,12 @@ EncodableValue PigeonInternalCodecSerializer::ReadValueOfType(
         return CustomEncodableValue(WireCacheProgressEvent::FromEncodableList(std::get<EncodableList>(ReadValue(stream))));
       }
     case 138: {
-        return CustomEncodableValue(WireCacheStats::FromEncodableList(std::get<EncodableList>(ReadValue(stream))));
+        return CustomEncodableValue(WireCacheIncompleteDownload::FromEncodableList(std::get<EncodableList>(ReadValue(stream))));
       }
     case 139: {
+        return CustomEncodableValue(WireCacheStats::FromEncodableList(std::get<EncodableList>(ReadValue(stream))));
+      }
+    case 140: {
         return CustomEncodableValue(WireCachePlatformCapabilities::FromEncodableList(std::get<EncodableList>(ReadValue(stream))));
       }
     default:
@@ -1977,13 +2698,18 @@ void PigeonInternalCodecSerializer::WriteValue(
       WriteValue(EncodableValue(std::any_cast<WireCacheProgressEvent>(*custom_value).ToEncodableList()), stream);
       return;
     }
-    if (custom_value->type() == typeid(WireCacheStats)) {
+    if (custom_value->type() == typeid(WireCacheIncompleteDownload)) {
       stream->WriteByte(138);
+      WriteValue(EncodableValue(std::any_cast<WireCacheIncompleteDownload>(*custom_value).ToEncodableList()), stream);
+      return;
+    }
+    if (custom_value->type() == typeid(WireCacheStats)) {
+      stream->WriteByte(139);
       WriteValue(EncodableValue(std::any_cast<WireCacheStats>(*custom_value).ToEncodableList()), stream);
       return;
     }
     if (custom_value->type() == typeid(WireCachePlatformCapabilities)) {
-      stream->WriteByte(139);
+      stream->WriteByte(140);
       WriteValue(EncodableValue(std::any_cast<WireCachePlatformCapabilities>(*custom_value).ToEncodableList()), stream);
       return;
     }
@@ -2107,7 +2833,13 @@ void CacheHostApi::SetUp(
             return;
           }
           const auto& key_or_url_arg = std::get<std::string>(encodable_key_or_url_arg);
-          ErrorOr<bool> output = api->CancelDownload(key_or_url_arg);
+          const auto& encodable_delete_partial_arg = args.at(1);
+          if (encodable_delete_partial_arg.IsNull()) {
+            reply(WrapError("delete_partial_arg unexpectedly null."));
+            return;
+          }
+          const auto& delete_partial_arg = std::get<bool>(encodable_delete_partial_arg);
+          ErrorOr<bool> output = api->CancelDownload(key_or_url_arg, delete_partial_arg);
           if (output.has_error()) {
             reply(WrapError(output.error()));
             return;
@@ -2115,6 +2847,78 @@ void CacheHostApi::SetUp(
           EncodableList wrapped;
           wrapped.push_back(EncodableValue(std::move(output).TakeValue()));
           reply(EncodableValue(std::move(wrapped)));
+        } catch (const std::exception& exception) {
+          reply(WrapError(exception.what()));
+        }
+      });
+    } else {
+      channel.SetMessageHandler(nullptr);
+    }
+  }
+  {
+    BasicMessageChannel<> channel(binary_messenger, "dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.pauseDownload" + prepended_suffix, &GetCodec());
+    if (api != nullptr) {
+      channel.SetMessageHandler([api](const EncodableValue& message, const ::flutter::MessageReply<EncodableValue>& reply) {
+        try {
+          const auto& args = std::get<EncodableList>(message);
+          const auto& encodable_key_or_url_arg = args.at(0);
+          if (encodable_key_or_url_arg.IsNull()) {
+            reply(WrapError("key_or_url_arg unexpectedly null."));
+            return;
+          }
+          const auto& key_or_url_arg = std::get<std::string>(encodable_key_or_url_arg);
+          ErrorOr<bool> output = api->PauseDownload(key_or_url_arg);
+          if (output.has_error()) {
+            reply(WrapError(output.error()));
+            return;
+          }
+          EncodableList wrapped;
+          wrapped.push_back(EncodableValue(std::move(output).TakeValue()));
+          reply(EncodableValue(std::move(wrapped)));
+        } catch (const std::exception& exception) {
+          reply(WrapError(exception.what()));
+        }
+      });
+    } else {
+      channel.SetMessageHandler(nullptr);
+    }
+  }
+  {
+    BasicMessageChannel<> channel(binary_messenger, "dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.listIncompleteDownloads" + prepended_suffix, &GetCodec());
+    if (api != nullptr) {
+      channel.SetMessageHandler([api](const EncodableValue& message, const ::flutter::MessageReply<EncodableValue>& reply) {
+        try {
+          api->ListIncompleteDownloads([reply](ErrorOr<EncodableList>&& output) {
+            if (output.has_error()) {
+              reply(WrapError(output.error()));
+              return;
+            }
+            EncodableList wrapped;
+            wrapped.push_back(EncodableValue(std::move(output).TakeValue()));
+            reply(EncodableValue(std::move(wrapped)));
+          });
+        } catch (const std::exception& exception) {
+          reply(WrapError(exception.what()));
+        }
+      });
+    } else {
+      channel.SetMessageHandler(nullptr);
+    }
+  }
+  {
+    BasicMessageChannel<> channel(binary_messenger, "dev.flutter.pigeon.xue_hua_navite_cache_manager.CacheHostApi.clearIncompleteDownloads" + prepended_suffix, &GetCodec());
+    if (api != nullptr) {
+      channel.SetMessageHandler([api](const EncodableValue& message, const ::flutter::MessageReply<EncodableValue>& reply) {
+        try {
+          api->ClearIncompleteDownloads([reply](ErrorOr<int64_t>&& output) {
+            if (output.has_error()) {
+              reply(WrapError(output.error()));
+              return;
+            }
+            EncodableList wrapped;
+            wrapped.push_back(EncodableValue(std::move(output).TakeValue()));
+            reply(EncodableValue(std::move(wrapped)));
+          });
         } catch (const std::exception& exception) {
           reply(WrapError(exception.what()));
         }

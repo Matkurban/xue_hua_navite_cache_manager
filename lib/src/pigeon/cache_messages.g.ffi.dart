@@ -211,18 +211,32 @@ extension type CacheHostApiSetup._(objc.ObjCObject object$)
 }
 
 extension CacheHostApiSetup$Methods on CacheHostApiSetup {
-  /// cancelDownloadWithKeyOrUrl:wrappedError:
+  /// 同步触发取消指定下载任务（可选异步清理临时断点文件）。
+  /// Synchronously signals cancellation for an active download and optionally cleans up partial files.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+  /// </li>
+  /// <li>
+  /// [deletePartial]: 是否删除临时断点文件 / Whether to delete partial checkpoint files.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 若找到活跃任务则返回 <code>true</code> / <code>true</code> if an active download was found.
   objc.NSNumber? cancelDownloadWithKeyOrUrl(
     objc.NSString keyOrUrlArg, {
+    required bool deletePartial,
     required PigeonError wrappedError,
   }) {
     final _$$ref = object$.ref;
     final _$$ref$1 = keyOrUrlArg.ref;
     final _$$ref$2 = wrappedError.ref;
-    final $ret = _objc_msgSend_15qeuct(
+    final $ret = _objc_msgSend_1ged0jd(
       _$$ref.pointer,
-      _sel_cancelDownloadWithKeyOrUrl_wrappedError_,
+      _sel_cancelDownloadWithKeyOrUrl_deletePartial_wrappedError_,
       _$$ref$1.pointer,
+      deletePartial,
       _$$ref$2.pointer,
     );
     return $ret.address == 0
@@ -230,7 +244,16 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
         : objc.NSNumber.fromPointer($ret, retain: true, release: true);
   }
 
-  /// clearAllWithIncludePinned:wrappedError:completionHandler:
+  /// 清空缓存条目。
+  /// Clears cached entries.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [includePinned]: 是否同时清理置顶条目 / Whether to include pinned entries.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 被清理的条目数 / Number of cleared entries.
   void clearAllWithIncludePinned(
     bool includePinnedArg, {
     required PigeonError wrappedError,
@@ -249,7 +272,34 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// configureWithPigeonVar_args:wrappedError:completionHandler:
+  /// 清理所有非进行中的未完成断点临时文件与元数据。
+  /// Clears all non-active incomplete download files and metadata.
+  /// 返回 / Returns:
+  /// 被清理的断点条目数 / Number of removed checkpoints.
+  void clearIncompleteDownloadsWithWrappedError(
+    PigeonError wrappedError, {
+    required objc.ObjCBlock<ffi.Void Function(objc.NSNumber?)>
+    completionHandler,
+  }) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = wrappedError.ref;
+    final _$$ref$2 = completionHandler.ref;
+    _objc_msgSend_o762yo(
+      _$$ref.pointer,
+      _sel_clearIncompleteDownloadsWithWrappedError_completionHandler_,
+      _$$ref$1.pointer,
+      _$$ref$2.pointer,
+    );
+  }
+
+  /// 应用全局缓存配置。
+  /// Applies global cache manager configuration.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [config]: 全局配置消息 / Wire configuration payload.
+  /// </li>
+  /// </ul>
   void configureWithPigeonVar_args(
     objc.NSData pigeonVar_args, {
     required PigeonError wrappedError,
@@ -268,7 +318,19 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// containsKeyWithKeyOrUrl:ignoreExpired:wrappedError:completionHandler:
+  /// 判断指定键是否存在有效缓存。
+  /// Checks if a valid cached entry exists for [keyOrUrl].
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// </li>
+  /// <li>
+  /// [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 存在返回 <code>true</code>，否则返回 <code>false</code> / <code>true</code> if present; otherwise <code>false</code>.
   void containsKeyWithKeyOrUrl(
     objc.NSString keyOrUrlArg, {
     required bool ignoreExpired,
@@ -290,7 +352,16 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// downloadFileWithPigeonVar_args:wrappedError:completionHandler:
+  /// 拉取或命中缓存文件。
+  /// Downloads or resolves a cached file.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [request]: 下载请求消息 / Wire request payload.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 下载或缓存命中结果 / Resolved [WireCacheFetchResult].
   void downloadFileWithPigeonVar_args(
     objc.NSData pigeonVar_args, {
     required PigeonError wrappedError,
@@ -309,7 +380,10 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// getCapabilitiesWithWrappedError:
+  /// 获取宿主平台缓存能力。
+  /// Retrieves host platform capabilities.
+  /// 返回 / Returns:
+  /// 平台能力消息 / [WireCachePlatformCapabilities] snapshot.
   objc.NSData? getCapabilitiesWithWrappedError(PigeonError wrappedError) {
     final _$$ref = object$.ref;
     final _$$ref$1 = wrappedError.ref;
@@ -323,7 +397,19 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
         : objc.NSData.fromPointer($ret, retain: true, release: true);
   }
 
-  /// getFileFromCacheWithKeyOrUrl:ignoreExpired:wrappedError:completionHandler:
+  /// 从本地缓存查询条目（不发起网络请求）。
+  /// Looks up a cached entry locally without network access.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// </li>
+  /// <li>
+  /// [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 匹配的缓存条目或 <code>null</code> / Matching [WireCacheEntry] or <code>null</code>.
   void getFileFromCacheWithKeyOrUrl(
     objc.NSString keyOrUrlArg, {
     required bool ignoreExpired,
@@ -344,7 +430,10 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// getStatsWithWrappedError:completionHandler:
+  /// 获取缓存统计信息。
+  /// Retrieves live cache statistics.
+  /// 返回 / Returns:
+  /// 统计信息消息 / [WireCacheStats] snapshot.
   void getStatsWithWrappedError(
     PigeonError wrappedError, {
     required objc.ObjCBlock<ffi.Void Function(objc.NSData?)> completionHandler,
@@ -375,7 +464,19 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     return CacheHostApiSetup.fromPointer($ret, retain: false, release: true);
   }
 
-  /// listEntriesWithTag:includeExpired:wrappedError:completionHandler:
+  /// 列出缓存索引中的条目。
+  /// Lists tracked cache entries.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [tag]: 可选标签过滤 / Optional tag filter.
+  /// </li>
+  /// <li>
+  /// [includeExpired]: 是否包含过期条目 / Whether to include expired entries.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 匹配的条目列表 / List of matching [WireCacheEntry] records.
   void listEntriesWithTag(
     objc.NSString? tagArg, {
     required bool includeExpired,
@@ -396,7 +497,63 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// prefetchAllWithPigeonVar_args:wrappedError:completionHandler:
+  /// 列出所有有效（未过期）的未完成断点下载记录。
+  /// Lists all valid (non-expired) incomplete download checkpoints.
+  /// 返回 / Returns:
+  /// 按 <code>updatedAtMs</code> 倒序排列的断点列表 / List of [WireCacheIncompleteDownload] checkpoints.
+  void listIncompleteDownloadsWithWrappedError(
+    PigeonError wrappedError, {
+    required objc.ObjCBlock<ffi.Void Function(objc.NSData?)> completionHandler,
+  }) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = wrappedError.ref;
+    final _$$ref$2 = completionHandler.ref;
+    _objc_msgSend_o762yo(
+      _$$ref.pointer,
+      _sel_listIncompleteDownloadsWithWrappedError_completionHandler_,
+      _$$ref$1.pointer,
+      _$$ref$2.pointer,
+    );
+  }
+
+  /// 同步触发暂停指定下载任务，断点持久化在后台下载线程收尾完成。
+  /// Synchronously signals pause for an active download; checkpoint flush completes on the worker thread.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [keyOrUrl]: 缓存键或 URL / Cache key or original URL.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 若找到活跃任务则返回 <code>true</code> / <code>true</code> if an active download was found.
+  objc.NSNumber? pauseDownloadWithKeyOrUrl(
+    objc.NSString keyOrUrlArg, {
+    required PigeonError wrappedError,
+  }) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = keyOrUrlArg.ref;
+    final _$$ref$2 = wrappedError.ref;
+    final $ret = _objc_msgSend_15qeuct(
+      _$$ref.pointer,
+      _sel_pauseDownloadWithKeyOrUrl_wrappedError_,
+      _$$ref$1.pointer,
+      _$$ref$2.pointer,
+    );
+    return $ret.address == 0
+        ? null
+        : objc.NSNumber.fromPointer($ret, retain: true, release: true);
+  }
+
+  /// 并发预取多个请求。
+  /// Prefetches multiple requests concurrently.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [requests]: 请求列表 / List of wire requests.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 预取成功的缓存条目列表 / List of resolved [WireCacheEntry] items.
   void prefetchAllWithPigeonVar_args(
     objc.NSData pigeonVar_args, {
     required PigeonError wrappedError,
@@ -415,7 +572,37 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// putBytesWithKey:bytes:url:fileExtension:mimeType:tag:ttlSeconds:pinned:wrappedError:completionHandler:
+  /// 将内存字节写入缓存。
+  /// Stores in-memory bytes into the cache.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [key]: 缓存键 / Cache key.
+  /// </li>
+  /// <li>
+  /// [bytes]: 字节内容 / Byte payload.
+  /// </li>
+  /// <li>
+  /// [url]: 可选源 URL / Optional source URL.
+  /// </li>
+  /// <li>
+  /// [fileExtension]: 可选扩展名 / Optional file extension.
+  /// </li>
+  /// <li>
+  /// [mimeType]: 可选 MIME 类型 / Optional MIME type.
+  /// </li>
+  /// <li>
+  /// [tag]: 可选标签 / Optional category tag.
+  /// </li>
+  /// <li>
+  /// [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+  /// </li>
+  /// <li>
+  /// [pinned]: 是否置顶 / Whether pinned.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 写入后的缓存条目 / Newly stored [WireCacheEntry].
   void putBytesWithKey(
     objc.NSString keyArg, {
     required objc.NSData bytes,
@@ -454,7 +641,37 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// putFileWithKey:sourceFilePath:url:fileExtension:mimeType:tag:ttlSeconds:pinned:wrappedError:completionHandler:
+  /// 将本地文件复制到缓存。
+  /// Copies a local file into the cache.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [key]: 缓存键 / Cache key.
+  /// </li>
+  /// <li>
+  /// [sourceFilePath]: 本地源文件路径 / Source file path.
+  /// </li>
+  /// <li>
+  /// [url]: 可选源 URL / Optional source URL.
+  /// </li>
+  /// <li>
+  /// [fileExtension]: 可选扩展名 / Optional file extension.
+  /// </li>
+  /// <li>
+  /// [mimeType]: 可选 MIME 类型 / Optional MIME type.
+  /// </li>
+  /// <li>
+  /// [tag]: 可选标签 / Optional category tag.
+  /// </li>
+  /// <li>
+  /// [ttlSeconds]: 可选 TTL（秒）/ Optional TTL in seconds.
+  /// </li>
+  /// <li>
+  /// [pinned]: 是否置顶 / Whether pinned.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 导入后的缓存条目 / Stored [WireCacheEntry].
   void putFileWithKey(
     objc.NSString keyArg, {
     required objc.NSString sourceFilePath,
@@ -493,7 +710,19 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// readCacheBytesWithKeyOrUrl:ignoreExpired:wrappedError:completionHandler:
+  /// 读取已缓存文件的原始字节。
+  /// Reads raw bytes of a cached file.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// </li>
+  /// <li>
+  /// [ignoreExpired]: 是否忽略已过期条目 / Whether to ignore expired entries.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 字节数组或 <code>null</code> / Raw bytes or <code>null</code>.
   void readCacheBytesWithKeyOrUrl(
     objc.NSString keyOrUrlArg, {
     required bool ignoreExpired,
@@ -514,7 +743,16 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// removeByTagWithTag:wrappedError:completionHandler:
+  /// 删除指定标签下的所有缓存条目。
+  /// Removes all cached entries with the given [tag].
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [tag]: 分组标签 / Category tag.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 删除的条目数量 / Number of removed entries.
   void removeByTagWithTag(
     objc.NSString tagArg, {
     required PigeonError wrappedError,
@@ -534,7 +772,10 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// removeExpiredWithWrappedError:completionHandler:
+  /// 清理所有已过期缓存条目与过期未完成断点。
+  /// Purges all expired cache entries and expired incomplete checkpoints.
+  /// 返回 / Returns:
+  /// 清理的缓存条目数量 / Number of removed cache entries.
   void removeExpiredWithWrappedError(
     PigeonError wrappedError, {
     required objc.ObjCBlock<ffi.Void Function(objc.NSNumber?)>
@@ -551,7 +792,16 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// removeFileWithKeyOrUrl:wrappedError:completionHandler:
+  /// 删除单个缓存文件及其元数据。
+  /// Removes a single cached file and its metadata.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 删除成功返回 <code>true</code> / <code>true</code> if removed.
   void removeFileWithKeyOrUrl(
     objc.NSString keyOrUrlArg, {
     required PigeonError wrappedError,
@@ -571,7 +821,19 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// setPinnedWithKeyOrUrl:pinned:wrappedError:completionHandler:
+  /// 设置或清除条目置顶标志。
+  /// Sets or clears the pinned flag on a cached entry.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [keyOrUrl]: 缓存键或 URL / Cache key or URL.
+  /// </li>
+  /// <li>
+  /// [pinned]: 目标置顶状态 / Desired pinned state.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 更新成功返回 <code>true</code> / <code>true</code> if updated.
   void setPinnedWithKeyOrUrl(
     objc.NSString keyOrUrlArg, {
     required bool pinned,
@@ -593,7 +855,16 @@ extension CacheHostApiSetup$Methods on CacheHostApiSetup {
     );
   }
 
-  /// trimToSizeWithMaxBytes:wrappedError:completionHandler:
+  /// 裁剪缓存至不超过 [maxBytes]。
+  /// Trims the cache to at most [maxBytes].
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [maxBytes]: 目标最大字节数 / Target maximum byte count.
+  /// </li>
+  /// </ul>
+  /// 返回 / Returns:
+  /// 被淘汰的条目数 / Number of evicted entries.
   void trimToSizeWithMaxBytes(
     int maxBytesArg, {
     required PigeonError wrappedError,
@@ -930,6 +1201,8 @@ extension CacheMessagesPigeonTypedData$Methods on CacheMessagesPigeonTypedData {
   }
 }
 
+/// 原生端向 Dart 端推送实时进度的 Pigeon FlutterApi 接口。
+/// Pigeon FlutterApi invoked by native hosts to emit real-time progress events to Dart.
 /// Generated protocol from Pigeon that represents Flutter messages that can be called from Swift.
 extension type CacheProgressFlutterApiBridge._(objc.ObjCProtocol object$)
     implements objc.ObjCProtocol {
@@ -955,7 +1228,14 @@ extension type CacheProgressFlutterApiBridge._(objc.ObjCProtocol object$)
 
 extension CacheProgressFlutterApiBridge$Methods
     on CacheProgressFlutterApiBridge {
-  /// onProgressWithPigeonVar_args:error:completionHandler:
+  /// 推送一条实时下载进度或生命周期事件。
+  /// Emits a real-time download progress or lifecycle event.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [event]: 进度事件消息 / Wire progress event payload.
+  /// </li>
+  /// </ul>
   void onProgressWithPigeonVar_args(
     objc.NSData pigeonVar_args, {
     required PigeonError error,
@@ -1140,7 +1420,14 @@ interface class CacheProgressFlutterApiBridge$Builder {
     builder.addProtocol($protocol);
   }
 
-  /// onProgressWithPigeonVar_args:error:completionHandler:
+  /// 推送一条实时下载进度或生命周期事件。
+  /// Emits a real-time download progress or lifecycle event.
+  /// 参数 / Parameters:
+  /// <ul>
+  /// <li>
+  /// [event]: 进度事件消息 / Wire progress event payload.
+  /// </li>
+  /// </ul>
   static final onProgressWithPigeonVar_args_error_completionHandler_ =
       objc.ObjCProtocolListenableMethod<
         void Function(
@@ -2605,9 +2892,16 @@ extension PigeonError$Methods on PigeonError {
   }
 }
 
+/// 传输层校验和算法枚举。
+/// Wire enum for file integrity checksum algorithms.
 enum WireCacheChecksumAlgorithm {
+  /// 不执行校验和验证 / No checksum verification.
   WireCacheChecksumAlgorithmNone(0),
+
+  /// MD5 摘要校验 / 128-bit MD5 digest verification.
   WireCacheChecksumAlgorithmMd5(1),
+
+  /// SHA-256 摘要校验 / 256-bit SHA-256 digest verification.
   WireCacheChecksumAlgorithmSha256(2);
 
   final int value;
@@ -2623,6 +2917,8 @@ enum WireCacheChecksumAlgorithm {
   };
 }
 
+/// 传输层缓存条目元数据消息。
+/// Wire message representing metadata of a cached entry.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 extension type WireCacheEntryBridge._(objc.ObjCObject object$)
     implements objc.ObjCObject, objc.NSObject {
@@ -2667,7 +2963,7 @@ extension type WireCacheEntryBridge._(objc.ObjCObject object$)
 }
 
 extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
-  /// checksum
+  /// 可选校验摘要 / Optional checksum digest.
   objc.NSString? get checksum {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_checksum);
@@ -2676,20 +2972,20 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
         : objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// checksumAlgorithm
+  /// 校验和算法 / Checksum algorithm.
   WireCacheChecksumAlgorithm get checksumAlgorithm {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_l08zce(_$$ref.pointer, _sel_checksumAlgorithm);
     return WireCacheChecksumAlgorithm.fromValue($ret);
   }
 
-  /// createdAtMs
+  /// 创建时间戳（毫秒）/ Creation timestamp in ms.
   int get createdAtMs {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_createdAtMs);
   }
 
-  /// eTag
+  /// 可选 ETag / Optional HTTP ETag.
   objc.NSString? get eTag {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_eTag);
@@ -2698,20 +2994,20 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
         : objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// expiresAtMs
+  /// 过期时间戳（毫秒）/ Expiration timestamp in ms.
   int get expiresAtMs {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_expiresAtMs);
   }
 
-  /// filePath
+  /// 本地文件路径 / Local file path.
   objc.NSString get filePath {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_filePath);
     return objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// hitCount
+  /// 命中次数 / Hit count.
   int get hitCount {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_hitCount);
@@ -2766,20 +3062,20 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
     return WireCacheEntryBridge.fromPointer($ret, retain: false, release: true);
   }
 
-  /// key
+  /// 缓存键 / Cache key.
   objc.NSString get key {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_key);
     return objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// lastAccessedAtMs
+  /// 最近访问时间戳（毫秒）/ Last access timestamp in ms.
   int get lastAccessedAtMs {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_lastAccessedAtMs);
   }
 
-  /// lastModified
+  /// 可选 Last-Modified / Optional HTTP Last-Modified.
   objc.NSString? get lastModified {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_lastModified);
@@ -2788,7 +3084,7 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
         : objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// mimeType
+  /// 可选 MIME 类型 / Optional MIME type.
   objc.NSString? get mimeType {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_mimeType);
@@ -2797,13 +3093,13 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
         : objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// pinned
+  /// 是否置顶 / Whether pinned.
   bool get pinned {
     final _$$ref = object$.ref;
     return _objc_msgSend_91o635(_$$ref.pointer, _sel_pinned);
   }
 
-  /// setChecksum:
+  /// 可选校验摘要 / Optional checksum digest.
   set checksum(objc.NSString? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -2814,7 +3110,7 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
     );
   }
 
-  /// setChecksumAlgorithm:
+  /// 校验和算法 / Checksum algorithm.
   set checksumAlgorithm(WireCacheChecksumAlgorithm value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1m2p19g(
@@ -2824,13 +3120,13 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
     );
   }
 
-  /// setCreatedAtMs:
+  /// 创建时间戳（毫秒）/ Creation timestamp in ms.
   set createdAtMs(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setCreatedAtMs_, value);
   }
 
-  /// setETag:
+  /// 可选 ETag / Optional HTTP ETag.
   set eTag(objc.NSString? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -2841,39 +3137,39 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
     );
   }
 
-  /// setExpiresAtMs:
+  /// 过期时间戳（毫秒）/ Expiration timestamp in ms.
   set expiresAtMs(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setExpiresAtMs_, value);
   }
 
-  /// setFilePath:
+  /// 本地文件路径 / Local file path.
   set filePath(objc.NSString value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
     _objc_msgSend_xtuoz7(_$$ref.pointer, _sel_setFilePath_, _$$ref$1.pointer);
   }
 
-  /// setHitCount:
+  /// 命中次数 / Hit count.
   set hitCount(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setHitCount_, value);
   }
 
-  /// setKey:
+  /// 缓存键 / Cache key.
   set key(objc.NSString value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
     _objc_msgSend_xtuoz7(_$$ref.pointer, _sel_setKey_, _$$ref$1.pointer);
   }
 
-  /// setLastAccessedAtMs:
+  /// 最近访问时间戳（毫秒）/ Last access timestamp in ms.
   set lastAccessedAtMs(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setLastAccessedAtMs_, value);
   }
 
-  /// setLastModified:
+  /// 可选 Last-Modified / Optional HTTP Last-Modified.
   set lastModified(objc.NSString? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -2884,7 +3180,7 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
     );
   }
 
-  /// setMimeType:
+  /// 可选 MIME 类型 / Optional MIME type.
   set mimeType(objc.NSString? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -2895,19 +3191,19 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
     );
   }
 
-  /// setPinned:
+  /// 是否置顶 / Whether pinned.
   set pinned(bool value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1s56lr9(_$$ref.pointer, _sel_setPinned_, value);
   }
 
-  /// setSizeBytes:
+  /// 文件字节数 / File size in bytes.
   set sizeBytes(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setSizeBytes_, value);
   }
 
-  /// setTag:
+  /// 可选分组标签 / Optional tag.
   set tag(objc.NSString? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -2918,20 +3214,20 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
     );
   }
 
-  /// setUrl:
+  /// 原始 URL / Source URL.
   set url(objc.NSString value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
     _objc_msgSend_xtuoz7(_$$ref.pointer, _sel_setUrl_, _$$ref$1.pointer);
   }
 
-  /// sizeBytes
+  /// 文件字节数 / File size in bytes.
   int get sizeBytes {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_sizeBytes);
   }
 
-  /// tag
+  /// 可选分组标签 / Optional tag.
   objc.NSString? get tag {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_tag);
@@ -2940,7 +3236,7 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
         : objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// url
+  /// 原始 URL / Source URL.
   objc.NSString get url {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_url);
@@ -2948,10 +3244,19 @@ extension WireCacheEntryBridge$Methods on WireCacheEntryBridge {
   }
 }
 
+/// 传输层缓存淘汰策略枚举。
+/// Wire enum for disk cache eviction policies.
 enum WireCacheEvictionPolicy {
+  /// 最近最少使用 / Least Recently Used.
   WireCacheEvictionPolicyLru(0),
+
+  /// 最少使用频率 / Least Frequently Used.
   WireCacheEvictionPolicyLfu(1),
+
+  /// 先进先出 / First In, First Out.
   WireCacheEvictionPolicyFifo(2),
+
+  /// 仅清理过期条目 / Evict expired entries only.
   WireCacheEvictionPolicyTtlOnly(3);
 
   final int value;
@@ -2968,6 +3273,8 @@ enum WireCacheEvictionPolicy {
   };
 }
 
+/// 传输层下载结果消息。
+/// Wire message representing the outcome of a download/cache fetch operation.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 extension type WireCacheFetchResultBridge._(objc.ObjCObject object$)
     implements objc.ObjCObject, objc.NSObject {
@@ -3025,13 +3332,19 @@ extension type WireCacheFetchResultBridge._(objc.ObjCObject object$)
 }
 
 extension WireCacheFetchResultBridge$Methods on WireCacheFetchResultBridge {
-  /// elapsedMs
+  /// 实际下载分片总数 / Total number of chunks downloaded.
+  int get chunkCount {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_chunkCount);
+  }
+
+  /// 总耗时（毫秒）/ Elapsed duration in ms.
   int get elapsedMs {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_elapsedMs);
   }
 
-  /// entry
+  /// 缓存条目元数据 / Cached entry metadata.
   WireCacheEntryBridge? get entry {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_entry);
@@ -3040,7 +3353,7 @@ extension WireCacheFetchResultBridge$Methods on WireCacheFetchResultBridge {
         : WireCacheEntryBridge.fromPointer($ret, retain: true, release: true);
   }
 
-  /// httpStatusCode
+  /// 可选 HTTP 状态码 / Optional HTTP status code.
   objc.NSNumber? get httpStatusCode {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_httpStatusCode);
@@ -3049,23 +3362,31 @@ extension WireCacheFetchResultBridge$Methods on WireCacheFetchResultBridge {
         : objc.NSNumber.fromPointer($ret, retain: true, release: true);
   }
 
-  /// initWithEntry:source:httpStatusCode:elapsedMs:
+  /// initWithEntry:source:httpStatusCode:elapsedMs:usedChunkedDownload:resumedFromPartial:chunkCount:threadsUsed:
   WireCacheFetchResultBridge initWithEntry(
     WireCacheEntryBridge? entry, {
     required WireCacheResultSource source,
     objc.NSNumber? httpStatusCode,
     required int elapsedMs,
+    required bool usedChunkedDownload,
+    required bool resumedFromPartial,
+    required int chunkCount,
+    required int threadsUsed,
   }) {
     final _$$ref = object$.ref;
     final _$$ref$1 = entry?.ref;
     final _$$ref$2 = httpStatusCode?.ref;
-    final $ret = _objc_msgSend_eotpzc(
+    final $ret = _objc_msgSend_1r59jm0(
       _$$ref.retainAndReturnPointer(),
-      _sel_initWithEntry_source_httpStatusCode_elapsedMs_,
+      _sel_initWithEntry_source_httpStatusCode_elapsedMs_usedChunkedDownload_resumedFromPartial_chunkCount_threadsUsed_,
       _$$ref$1?.pointer ?? ffi.nullptr,
       source.value,
       _$$ref$2?.pointer ?? ffi.nullptr,
       elapsedMs,
+      usedChunkedDownload,
+      resumedFromPartial,
+      chunkCount,
+      threadsUsed,
     );
     return WireCacheFetchResultBridge.fromPointer(
       $ret,
@@ -3074,13 +3395,25 @@ extension WireCacheFetchResultBridge$Methods on WireCacheFetchResultBridge {
     );
   }
 
-  /// setElapsedMs:
+  /// 是否从磁盘断点续传恢复 / Whether resumed from a disk checkpoint.
+  bool get resumedFromPartial {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_91o635(_$$ref.pointer, _sel_resumedFromPartial);
+  }
+
+  /// 实际下载分片总数 / Total number of chunks downloaded.
+  set chunkCount(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setChunkCount_, value);
+  }
+
+  /// 总耗时（毫秒）/ Elapsed duration in ms.
   set elapsedMs(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setElapsedMs_, value);
   }
 
-  /// setEntry:
+  /// 缓存条目元数据 / Cached entry metadata.
   set entry(WireCacheEntryBridge? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -3091,7 +3424,7 @@ extension WireCacheFetchResultBridge$Methods on WireCacheFetchResultBridge {
     );
   }
 
-  /// setHttpStatusCode:
+  /// 可选 HTTP 状态码 / Optional HTTP status code.
   set httpStatusCode(objc.NSNumber? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -3102,20 +3435,293 @@ extension WireCacheFetchResultBridge$Methods on WireCacheFetchResultBridge {
     );
   }
 
-  /// setSource:
+  /// 是否从磁盘断点续传恢复 / Whether resumed from a disk checkpoint.
+  set resumedFromPartial(bool value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_1s56lr9(_$$ref.pointer, _sel_setResumedFromPartial_, value);
+  }
+
+  /// 结果来源 / Result source.
   set source(WireCacheResultSource value) {
     final _$$ref = object$.ref;
     _objc_msgSend_7upwcw(_$$ref.pointer, _sel_setSource_, value.value);
   }
 
-  /// source
+  /// 实际使用的最大并发线程数 / Maximum concurrent threads used.
+  set threadsUsed(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setThreadsUsed_, value);
+  }
+
+  /// 是否实际使用了多线程分片下载 / Whether multi-threaded chunked download was used.
+  set usedChunkedDownload(bool value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_1s56lr9(_$$ref.pointer, _sel_setUsedChunkedDownload_, value);
+  }
+
+  /// 结果来源 / Result source.
   WireCacheResultSource get source {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_1dl9tpu(_$$ref.pointer, _sel_source);
     return WireCacheResultSource.fromValue($ret);
   }
+
+  /// 实际使用的最大并发线程数 / Maximum concurrent threads used.
+  int get threadsUsed {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_threadsUsed);
+  }
+
+  /// 是否实际使用了多线程分片下载 / Whether multi-threaded chunked download was used.
+  bool get usedChunkedDownload {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_91o635(_$$ref.pointer, _sel_usedChunkedDownload);
+  }
 }
 
+/// 传输层未完成断点下载记录消息。
+/// Wire message representing an incomplete download checkpoint on disk.
+/// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
+extension type WireCacheIncompleteDownloadBridge._(objc.ObjCObject object$)
+    implements objc.ObjCObject, objc.NSObject {
+  /// Constructs a [WireCacheIncompleteDownloadBridge] that points to the same underlying object as [other].
+  WireCacheIncompleteDownloadBridge.as(objc.ObjCObject other)
+    : object$ = other {
+    assert(isA(object$));
+  }
+
+  /// Constructs a [WireCacheIncompleteDownloadBridge] that wraps the given raw object pointer.
+  WireCacheIncompleteDownloadBridge.fromPointer(
+    ffi.Pointer<objc.ObjCObjectImpl> other, {
+    bool retain = false,
+    bool release = false,
+  }) : object$ = objc.ObjCObject(other, retain: retain, release: release) {
+    assert(isA(object$));
+  }
+
+  /// Returns whether [obj] is an instance of [WireCacheIncompleteDownloadBridge].
+  static bool isA(objc.ObjCObject? obj) => obj == null
+      ? false
+      : _objc_msgSend_19nvye5(
+          obj.ref.pointer,
+          _sel_isKindOfClass_,
+          _class_WireCacheIncompleteDownloadBridge,
+        );
+
+  /// alloc
+  static WireCacheIncompleteDownloadBridge alloc() {
+    final $ret = _objc_msgSend_151sglz(
+      _class_WireCacheIncompleteDownloadBridge,
+      _sel_alloc,
+    );
+    return WireCacheIncompleteDownloadBridge.fromPointer(
+      $ret,
+      retain: false,
+      release: true,
+    );
+  }
+
+  /// allocWithZone:
+  static WireCacheIncompleteDownloadBridge allocWithZone(
+    ffi.Pointer<objc.NSZone> zone,
+  ) {
+    final $ret = _objc_msgSend_1cwp428(
+      _class_WireCacheIncompleteDownloadBridge,
+      _sel_allocWithZone_,
+      zone,
+    );
+    return WireCacheIncompleteDownloadBridge.fromPointer(
+      $ret,
+      retain: false,
+      release: true,
+    );
+  }
+}
+
+extension WireCacheIncompleteDownloadBridge$Methods
+    on WireCacheIncompleteDownloadBridge {
+  /// 已完成分片数 / Completed chunk count.
+  int get completedChunks {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_completedChunks);
+  }
+
+  /// 已落盘字节数 / Persisted bytes so far.
+  int get downloadedBytes {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_downloadedBytes);
+  }
+
+  /// 可选 ETag / Optional HTTP ETag.
+  objc.NSString? get eTag {
+    final _$$ref = object$.ref;
+    final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_eTag);
+    return $ret.address == 0
+        ? null
+        : objc.NSString.fromPointer($ret, retain: true, release: true);
+  }
+
+  /// 过期时间戳（毫秒）/ Expiration timestamp in ms.
+  int get expiresAtMs {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_expiresAtMs);
+  }
+
+  /// initWithKey:url:totalBytes:downloadedBytes:totalChunks:completedChunks:eTag:lastModified:updatedAtMs:expiresAtMs:
+  WireCacheIncompleteDownloadBridge initWithKey(
+    objc.NSString key, {
+    required objc.NSString url,
+    required int totalBytes,
+    required int downloadedBytes,
+    required int totalChunks,
+    required int completedChunks,
+    objc.NSString? eTag,
+    objc.NSString? lastModified,
+    required int updatedAtMs,
+    required int expiresAtMs,
+  }) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = key.ref;
+    final _$$ref$2 = url.ref;
+    final _$$ref$3 = eTag?.ref;
+    final _$$ref$4 = lastModified?.ref;
+    final $ret = _objc_msgSend_v68q9x(
+      _$$ref.retainAndReturnPointer(),
+      _sel_initWithKey_url_totalBytes_downloadedBytes_totalChunks_completedChunks_eTag_lastModified_updatedAtMs_expiresAtMs_,
+      _$$ref$1.pointer,
+      _$$ref$2.pointer,
+      totalBytes,
+      downloadedBytes,
+      totalChunks,
+      completedChunks,
+      _$$ref$3?.pointer ?? ffi.nullptr,
+      _$$ref$4?.pointer ?? ffi.nullptr,
+      updatedAtMs,
+      expiresAtMs,
+    );
+    return WireCacheIncompleteDownloadBridge.fromPointer(
+      $ret,
+      retain: false,
+      release: true,
+    );
+  }
+
+  /// 缓存键 / Cache key.
+  objc.NSString get key {
+    final _$$ref = object$.ref;
+    final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_key);
+    return objc.NSString.fromPointer($ret, retain: true, release: true);
+  }
+
+  /// 可选 Last-Modified / Optional HTTP Last-Modified.
+  objc.NSString? get lastModified {
+    final _$$ref = object$.ref;
+    final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_lastModified);
+    return $ret.address == 0
+        ? null
+        : objc.NSString.fromPointer($ret, retain: true, release: true);
+  }
+
+  /// 已完成分片数 / Completed chunk count.
+  set completedChunks(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setCompletedChunks_, value);
+  }
+
+  /// 已落盘字节数 / Persisted bytes so far.
+  set downloadedBytes(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setDownloadedBytes_, value);
+  }
+
+  /// 可选 ETag / Optional HTTP ETag.
+  set eTag(objc.NSString? value) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = value?.ref;
+    _objc_msgSend_xtuoz7(
+      _$$ref.pointer,
+      _sel_setETag_,
+      _$$ref$1?.pointer ?? ffi.nullptr,
+    );
+  }
+
+  /// 过期时间戳（毫秒）/ Expiration timestamp in ms.
+  set expiresAtMs(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setExpiresAtMs_, value);
+  }
+
+  /// 缓存键 / Cache key.
+  set key(objc.NSString value) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = value.ref;
+    _objc_msgSend_xtuoz7(_$$ref.pointer, _sel_setKey_, _$$ref$1.pointer);
+  }
+
+  /// 可选 Last-Modified / Optional HTTP Last-Modified.
+  set lastModified(objc.NSString? value) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = value?.ref;
+    _objc_msgSend_xtuoz7(
+      _$$ref.pointer,
+      _sel_setLastModified_,
+      _$$ref$1?.pointer ?? ffi.nullptr,
+    );
+  }
+
+  /// 文件总字节数 / Total file size in bytes.
+  set totalBytes(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setTotalBytes_, value);
+  }
+
+  /// 总分片数 / Total chunk count.
+  set totalChunks(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setTotalChunks_, value);
+  }
+
+  /// 最后更新时间戳（毫秒）/ Last updated timestamp in ms.
+  set updatedAtMs(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setUpdatedAtMs_, value);
+  }
+
+  /// 原始 URL / Source URL.
+  set url(objc.NSString value) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = value.ref;
+    _objc_msgSend_xtuoz7(_$$ref.pointer, _sel_setUrl_, _$$ref$1.pointer);
+  }
+
+  /// 文件总字节数 / Total file size in bytes.
+  int get totalBytes {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_totalBytes);
+  }
+
+  /// 总分片数 / Total chunk count.
+  int get totalChunks {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_totalChunks);
+  }
+
+  /// 最后更新时间戳（毫秒）/ Last updated timestamp in ms.
+  int get updatedAtMs {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_updatedAtMs);
+  }
+
+  /// 原始 URL / Source URL.
+  objc.NSString get url {
+    final _$$ref = object$.ref;
+    final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_url);
+    return objc.NSString.fromPointer($ret, retain: true, release: true);
+  }
+}
+
+/// 传输层全局缓存配置消息。
+/// Wire message carrying global cache manager configuration.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 extension type WireCacheManagerConfigBridge._(objc.ObjCObject object$)
     implements objc.ObjCObject, objc.NSObject {
@@ -3173,46 +3779,85 @@ extension type WireCacheManagerConfigBridge._(objc.ObjCObject object$)
 }
 
 extension WireCacheManagerConfigBridge$Methods on WireCacheManagerConfigBridge {
-  /// autoTrimOnWrite
+  /// 写入后是否自动裁剪 / Whether to auto-trim on write.
   bool get autoTrimOnWrite {
     final _$$ref = object$.ref;
     return _objc_msgSend_91o635(_$$ref.pointer, _sel_autoTrimOnWrite);
   }
 
-  /// cacheSubdirectory
+  /// 缓存子目录名 / Cache subdirectory name.
   objc.NSString get cacheSubdirectory {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_cacheSubdirectory);
     return objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// connectTimeoutMs
+  /// 单文件分片并发线程数 / Concurrent threads per chunked download.
+  int get chunkDownloadThreads {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_chunkDownloadThreads);
+  }
+
+  /// 分片重试基础延迟（毫秒）/ Base chunk retry delay in ms.
+  int get chunkRetryDelayMs {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_chunkRetryDelayMs);
+  }
+
+  /// 单个分片的目标大小（字节）/ Target size per chunk in bytes.
+  int get chunkSizeBytes {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_chunkSizeBytes);
+  }
+
+  /// 连接超时（毫秒）/ Connect timeout in ms.
   int get connectTimeoutMs {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_connectTimeoutMs);
   }
 
-  /// defaultHeaders
+  /// 默认请求头 / Default HTTP headers.
   objc.NSDictionary get defaultHeaders {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_defaultHeaders);
     return objc.NSDictionary.fromPointer($ret, retain: true, release: true);
   }
 
-  /// defaultTtlSeconds
+  /// 默认 TTL（秒）/ Default TTL in seconds.
   int get defaultTtlSeconds {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_defaultTtlSeconds);
   }
 
-  /// evictionPolicy
+  /// 是否默认启用多线程分片下载 / Whether to enable chunked download by default.
+  bool get enableChunkedDownload {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_91o635(_$$ref.pointer, _sel_enableChunkedDownload);
+  }
+
+  /// 是否启用磁盘断点续传 / Whether to enable disk-backed resumable downloads.
+  bool get enableResumableDownload {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_91o635(_$$ref.pointer, _sel_enableResumableDownload);
+  }
+
+  /// 淘汰策略 / Eviction policy.
   WireCacheEvictionPolicy get evictionPolicy {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_s6ovwp(_$$ref.pointer, _sel_evictionPolicy);
     return WireCacheEvictionPolicy.fromValue($ret);
   }
 
-  /// initWithMaxDiskCacheBytes:maxEntries:defaultTtlSeconds:evictionPolicy:cacheSubdirectory:maxConcurrentDownloads:connectTimeoutMs:readTimeoutMs:defaultHeaders:respectHttpCacheHeaders:autoTrimOnWrite:
+  /// 未完成断点临时文件保留时长（秒）/ Retention TTL in seconds for incomplete checkpoints.
+  int get incompleteDownloadTtlSeconds {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(
+      _$$ref.pointer,
+      _sel_incompleteDownloadTtlSeconds,
+    );
+  }
+
+  /// initWithMaxDiskCacheBytes:maxEntries:defaultTtlSeconds:evictionPolicy:cacheSubdirectory:maxConcurrentDownloads:connectTimeoutMs:readTimeoutMs:defaultHeaders:respectHttpCacheHeaders:autoTrimOnWrite:enableChunkedDownload:chunkDownloadThreads:minChunkedDownloadBytes:chunkSizeBytes:enableResumableDownload:maxChunkRetries:chunkRetryDelayMs:incompleteDownloadTtlSeconds:maxTotalDownloadConnections:
   WireCacheManagerConfigBridge initWithMaxDiskCacheBytes(
     int maxDiskCacheBytes, {
     required int maxEntries,
@@ -3225,13 +3870,22 @@ extension WireCacheManagerConfigBridge$Methods on WireCacheManagerConfigBridge {
     required objc.NSDictionary defaultHeaders,
     required bool respectHttpCacheHeaders,
     required bool autoTrimOnWrite,
+    required bool enableChunkedDownload,
+    required int chunkDownloadThreads,
+    required int minChunkedDownloadBytes,
+    required int chunkSizeBytes,
+    required bool enableResumableDownload,
+    required int maxChunkRetries,
+    required int chunkRetryDelayMs,
+    required int incompleteDownloadTtlSeconds,
+    required int maxTotalDownloadConnections,
   }) {
     final _$$ref = object$.ref;
     final _$$ref$1 = cacheSubdirectory.ref;
     final _$$ref$2 = defaultHeaders.ref;
-    final $ret = _objc_msgSend_dk3ul9(
+    final $ret = _objc_msgSend_f7ykcf(
       _$$ref.retainAndReturnPointer(),
-      _sel_initWithMaxDiskCacheBytes_maxEntries_defaultTtlSeconds_evictionPolicy_cacheSubdirectory_maxConcurrentDownloads_connectTimeoutMs_readTimeoutMs_defaultHeaders_respectHttpCacheHeaders_autoTrimOnWrite_,
+      _sel_initWithMaxDiskCacheBytes_maxEntries_defaultTtlSeconds_evictionPolicy_cacheSubdirectory_maxConcurrentDownloads_connectTimeoutMs_readTimeoutMs_defaultHeaders_respectHttpCacheHeaders_autoTrimOnWrite_enableChunkedDownload_chunkDownloadThreads_minChunkedDownloadBytes_chunkSizeBytes_enableResumableDownload_maxChunkRetries_chunkRetryDelayMs_incompleteDownloadTtlSeconds_maxTotalDownloadConnections_,
       maxDiskCacheBytes,
       maxEntries,
       defaultTtlSeconds,
@@ -3243,6 +3897,15 @@ extension WireCacheManagerConfigBridge$Methods on WireCacheManagerConfigBridge {
       _$$ref$2.pointer,
       respectHttpCacheHeaders,
       autoTrimOnWrite,
+      enableChunkedDownload,
+      chunkDownloadThreads,
+      minChunkedDownloadBytes,
+      chunkSizeBytes,
+      enableResumableDownload,
+      maxChunkRetries,
+      chunkRetryDelayMs,
+      incompleteDownloadTtlSeconds,
+      maxTotalDownloadConnections,
     );
     return WireCacheManagerConfigBridge.fromPointer(
       $ret,
@@ -3251,43 +3914,64 @@ extension WireCacheManagerConfigBridge$Methods on WireCacheManagerConfigBridge {
     );
   }
 
-  /// maxConcurrentDownloads
+  /// 单分片最大重试次数 / Max retries per chunk.
+  int get maxChunkRetries {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_maxChunkRetries);
+  }
+
+  /// 最大并发文件下载数 / Maximum concurrent file downloads.
   int get maxConcurrentDownloads {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_maxConcurrentDownloads);
   }
 
-  /// maxDiskCacheBytes
+  /// 最大磁盘缓存字节数 / Maximum disk cache bytes.
   int get maxDiskCacheBytes {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_maxDiskCacheBytes);
   }
 
-  /// maxEntries
+  /// 最大缓存条目数 / Maximum cached entries.
   int get maxEntries {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_maxEntries);
   }
 
-  /// readTimeoutMs
+  /// 全局同时活跃下载/分片 HTTP 连接总数上限 / Global limit on active download/chunk HTTP connections.
+  int get maxTotalDownloadConnections {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(
+      _$$ref.pointer,
+      _sel_maxTotalDownloadConnections,
+    );
+  }
+
+  /// 启用分片下载的最小文件体积阈值（字节）/ Minimum file size threshold for chunked download.
+  int get minChunkedDownloadBytes {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_minChunkedDownloadBytes);
+  }
+
+  /// 读取超时（毫秒）/ Read timeout in ms.
   int get readTimeoutMs {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_readTimeoutMs);
   }
 
-  /// respectHttpCacheHeaders
+  /// 是否遵循 HTTP 缓存头 / Whether to respect HTTP cache headers.
   bool get respectHttpCacheHeaders {
     final _$$ref = object$.ref;
     return _objc_msgSend_91o635(_$$ref.pointer, _sel_respectHttpCacheHeaders);
   }
 
-  /// setAutoTrimOnWrite:
+  /// 写入后是否自动裁剪 / Whether to auto-trim on write.
   set autoTrimOnWrite(bool value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1s56lr9(_$$ref.pointer, _sel_setAutoTrimOnWrite_, value);
   }
 
-  /// setCacheSubdirectory:
+  /// 缓存子目录名 / Cache subdirectory name.
   set cacheSubdirectory(objc.NSString value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
@@ -3298,13 +3982,31 @@ extension WireCacheManagerConfigBridge$Methods on WireCacheManagerConfigBridge {
     );
   }
 
-  /// setConnectTimeoutMs:
+  /// 单文件分片并发线程数 / Concurrent threads per chunked download.
+  set chunkDownloadThreads(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setChunkDownloadThreads_, value);
+  }
+
+  /// 分片重试基础延迟（毫秒）/ Base chunk retry delay in ms.
+  set chunkRetryDelayMs(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setChunkRetryDelayMs_, value);
+  }
+
+  /// 单个分片的目标大小（字节）/ Target size per chunk in bytes.
+  set chunkSizeBytes(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setChunkSizeBytes_, value);
+  }
+
+  /// 连接超时（毫秒）/ Connect timeout in ms.
   set connectTimeoutMs(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setConnectTimeoutMs_, value);
   }
 
-  /// setDefaultHeaders:
+  /// 默认请求头 / Default HTTP headers.
   set defaultHeaders(objc.NSDictionary value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
@@ -3315,19 +4017,55 @@ extension WireCacheManagerConfigBridge$Methods on WireCacheManagerConfigBridge {
     );
   }
 
-  /// setDefaultTtlSeconds:
+  /// 默认 TTL（秒）/ Default TTL in seconds.
   set defaultTtlSeconds(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setDefaultTtlSeconds_, value);
   }
 
-  /// setEvictionPolicy:
+  /// 是否默认启用多线程分片下载 / Whether to enable chunked download by default.
+  set enableChunkedDownload(bool value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_1s56lr9(
+      _$$ref.pointer,
+      _sel_setEnableChunkedDownload_,
+      value,
+    );
+  }
+
+  /// 是否启用磁盘断点续传 / Whether to enable disk-backed resumable downloads.
+  set enableResumableDownload(bool value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_1s56lr9(
+      _$$ref.pointer,
+      _sel_setEnableResumableDownload_,
+      value,
+    );
+  }
+
+  /// 淘汰策略 / Eviction policy.
   set evictionPolicy(WireCacheEvictionPolicy value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1v5nfx1(_$$ref.pointer, _sel_setEvictionPolicy_, value.value);
   }
 
-  /// setMaxConcurrentDownloads:
+  /// 未完成断点临时文件保留时长（秒）/ Retention TTL in seconds for incomplete checkpoints.
+  set incompleteDownloadTtlSeconds(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(
+      _$$ref.pointer,
+      _sel_setIncompleteDownloadTtlSeconds_,
+      value,
+    );
+  }
+
+  /// 单分片最大重试次数 / Max retries per chunk.
+  set maxChunkRetries(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setMaxChunkRetries_, value);
+  }
+
+  /// 最大并发文件下载数 / Maximum concurrent file downloads.
   set maxConcurrentDownloads(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(
@@ -3337,25 +4075,45 @@ extension WireCacheManagerConfigBridge$Methods on WireCacheManagerConfigBridge {
     );
   }
 
-  /// setMaxDiskCacheBytes:
+  /// 最大磁盘缓存字节数 / Maximum disk cache bytes.
   set maxDiskCacheBytes(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setMaxDiskCacheBytes_, value);
   }
 
-  /// setMaxEntries:
+  /// 最大缓存条目数 / Maximum cached entries.
   set maxEntries(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setMaxEntries_, value);
   }
 
-  /// setReadTimeoutMs:
+  /// 全局同时活跃下载/分片 HTTP 连接总数上限 / Global limit on active download/chunk HTTP connections.
+  set maxTotalDownloadConnections(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(
+      _$$ref.pointer,
+      _sel_setMaxTotalDownloadConnections_,
+      value,
+    );
+  }
+
+  /// 启用分片下载的最小文件体积阈值（字节）/ Minimum file size threshold for chunked download.
+  set minChunkedDownloadBytes(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(
+      _$$ref.pointer,
+      _sel_setMinChunkedDownloadBytes_,
+      value,
+    );
+  }
+
+  /// 读取超时（毫秒）/ Read timeout in ms.
   set readTimeoutMs(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setReadTimeoutMs_, value);
   }
 
-  /// setRespectHttpCacheHeaders:
+  /// 是否遵循 HTTP 缓存头 / Whether to respect HTTP cache headers.
   set respectHttpCacheHeaders(bool value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1s56lr9(
@@ -3366,6 +4124,8 @@ extension WireCacheManagerConfigBridge$Methods on WireCacheManagerConfigBridge {
   }
 }
 
+/// 传输层宿主平台能力消息。
+/// Wire message describing host platform caching capabilities.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 extension type WireCachePlatformCapabilitiesBridge._(objc.ObjCObject object$)
     implements objc.ObjCObject, objc.NSObject {
@@ -3425,7 +4185,7 @@ extension type WireCachePlatformCapabilitiesBridge._(objc.ObjCObject object$)
 
 extension WireCachePlatformCapabilitiesBridge$Methods
     on WireCachePlatformCapabilitiesBridge {
-  /// defaultCacheRootPath
+  /// 默认缓存根路径 / Default cache root path.
   objc.NSString get defaultCacheRootPath {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(
@@ -3435,7 +4195,7 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     return objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// initWithPlatformName:supportsFileSystemPaths:supportsConditionalHttpRevalidation:supportsNativeCryptoHash:supportsLowDiskSpaceNotifications:storageMechanism:defaultCacheRootPath:
+  /// initWithPlatformName:supportsFileSystemPaths:supportsConditionalHttpRevalidation:supportsNativeCryptoHash:supportsLowDiskSpaceNotifications:storageMechanism:defaultCacheRootPath:supportsChunkedDownload:supportsResumableDownload:
   WireCachePlatformCapabilitiesBridge initWithPlatformName(
     objc.NSString platformName, {
     required bool supportsFileSystemPaths,
@@ -3444,14 +4204,16 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     required bool supportsLowDiskSpaceNotifications,
     required objc.NSString storageMechanism,
     required objc.NSString defaultCacheRootPath,
+    required bool supportsChunkedDownload,
+    required bool supportsResumableDownload,
   }) {
     final _$$ref = object$.ref;
     final _$$ref$1 = platformName.ref;
     final _$$ref$2 = storageMechanism.ref;
     final _$$ref$3 = defaultCacheRootPath.ref;
-    final $ret = _objc_msgSend_1mkg9c3(
+    final $ret = _objc_msgSend_11pzgjf(
       _$$ref.retainAndReturnPointer(),
-      _sel_initWithPlatformName_supportsFileSystemPaths_supportsConditionalHttpRevalidation_supportsNativeCryptoHash_supportsLowDiskSpaceNotifications_storageMechanism_defaultCacheRootPath_,
+      _sel_initWithPlatformName_supportsFileSystemPaths_supportsConditionalHttpRevalidation_supportsNativeCryptoHash_supportsLowDiskSpaceNotifications_storageMechanism_defaultCacheRootPath_supportsChunkedDownload_supportsResumableDownload_,
       _$$ref$1.pointer,
       supportsFileSystemPaths,
       supportsConditionalHttpRevalidation,
@@ -3459,6 +4221,8 @@ extension WireCachePlatformCapabilitiesBridge$Methods
       supportsLowDiskSpaceNotifications,
       _$$ref$2.pointer,
       _$$ref$3.pointer,
+      supportsChunkedDownload,
+      supportsResumableDownload,
     );
     return WireCachePlatformCapabilitiesBridge.fromPointer(
       $ret,
@@ -3467,14 +4231,14 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     );
   }
 
-  /// platformName
+  /// 平台名称 / Platform name.
   objc.NSString get platformName {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_platformName);
     return objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// setDefaultCacheRootPath:
+  /// 默认缓存根路径 / Default cache root path.
   set defaultCacheRootPath(objc.NSString value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
@@ -3485,7 +4249,7 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     );
   }
 
-  /// setPlatformName:
+  /// 平台名称 / Platform name.
   set platformName(objc.NSString value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
@@ -3496,7 +4260,7 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     );
   }
 
-  /// setStorageMechanism:
+  /// 底层存储机制描述 / Storage mechanism description.
   set storageMechanism(objc.NSString value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
@@ -3507,7 +4271,17 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     );
   }
 
-  /// setSupportsConditionalHttpRevalidation:
+  /// 是否支持多线程分片下载 / Whether multi-threaded chunked download is supported.
+  set supportsChunkedDownload(bool value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_1s56lr9(
+      _$$ref.pointer,
+      _sel_setSupportsChunkedDownload_,
+      value,
+    );
+  }
+
+  /// 是否支持 HTTP 304 条件重校验 / Whether conditional HTTP revalidation is supported.
   set supportsConditionalHttpRevalidation(bool value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1s56lr9(
@@ -3517,7 +4291,7 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     );
   }
 
-  /// setSupportsFileSystemPaths:
+  /// 是否支持文件系统路径 / Whether filesystem paths are supported.
   set supportsFileSystemPaths(bool value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1s56lr9(
@@ -3527,7 +4301,7 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     );
   }
 
-  /// setSupportsLowDiskSpaceNotifications:
+  /// 是否支持低空间自动清理 / Whether low-disk-space eviction notifications are supported.
   set supportsLowDiskSpaceNotifications(bool value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1s56lr9(
@@ -3537,7 +4311,7 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     );
   }
 
-  /// setSupportsNativeCryptoHash:
+  /// 是否支持原生加密哈希 / Whether native crypto hashing is supported.
   set supportsNativeCryptoHash(bool value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1s56lr9(
@@ -3547,14 +4321,30 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     );
   }
 
-  /// storageMechanism
+  /// 是否支持断点续传 / Whether resumable download is supported.
+  set supportsResumableDownload(bool value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_1s56lr9(
+      _$$ref.pointer,
+      _sel_setSupportsResumableDownload_,
+      value,
+    );
+  }
+
+  /// 底层存储机制描述 / Storage mechanism description.
   objc.NSString get storageMechanism {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_storageMechanism);
     return objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// supportsConditionalHttpRevalidation
+  /// 是否支持多线程分片下载 / Whether multi-threaded chunked download is supported.
+  bool get supportsChunkedDownload {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_91o635(_$$ref.pointer, _sel_supportsChunkedDownload);
+  }
+
+  /// 是否支持 HTTP 304 条件重校验 / Whether conditional HTTP revalidation is supported.
   bool get supportsConditionalHttpRevalidation {
     final _$$ref = object$.ref;
     return _objc_msgSend_91o635(
@@ -3563,13 +4353,13 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     );
   }
 
-  /// supportsFileSystemPaths
+  /// 是否支持文件系统路径 / Whether filesystem paths are supported.
   bool get supportsFileSystemPaths {
     final _$$ref = object$.ref;
     return _objc_msgSend_91o635(_$$ref.pointer, _sel_supportsFileSystemPaths);
   }
 
-  /// supportsLowDiskSpaceNotifications
+  /// 是否支持低空间自动清理 / Whether low-disk-space eviction notifications are supported.
   bool get supportsLowDiskSpaceNotifications {
     final _$$ref = object$.ref;
     return _objc_msgSend_91o635(
@@ -3578,13 +4368,21 @@ extension WireCachePlatformCapabilitiesBridge$Methods
     );
   }
 
-  /// supportsNativeCryptoHash
+  /// 是否支持原生加密哈希 / Whether native crypto hashing is supported.
   bool get supportsNativeCryptoHash {
     final _$$ref = object$.ref;
     return _objc_msgSend_91o635(_$$ref.pointer, _sel_supportsNativeCryptoHash);
   }
+
+  /// 是否支持断点续传 / Whether resumable download is supported.
+  bool get supportsResumableDownload {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_91o635(_$$ref.pointer, _sel_supportsResumableDownload);
+  }
 }
 
+/// 传输层实时进度事件消息。
+/// Wire message representing a real-time download progress event.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 extension type WireCacheProgressEventBridge._(objc.ObjCObject object$)
     implements objc.ObjCObject, objc.NSObject {
@@ -3642,13 +4440,25 @@ extension type WireCacheProgressEventBridge._(objc.ObjCObject object$)
 }
 
 extension WireCacheProgressEventBridge$Methods on WireCacheProgressEventBridge {
-  /// bytesReceived
+  /// 当前活跃线程数 / Active chunk threads.
+  int get activeThreads {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_activeThreads);
+  }
+
+  /// 已接收字节数 / Cumulative bytes received.
   int get bytesReceived {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_bytesReceived);
   }
 
-  /// errorMessage
+  /// 已完成分片数 / Completed chunks.
+  int get completedChunks {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_completedChunks);
+  }
+
+  /// 可选错误消息 / Optional error message.
   objc.NSString? get errorMessage {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_errorMessage);
@@ -3657,7 +4467,7 @@ extension WireCacheProgressEventBridge$Methods on WireCacheProgressEventBridge {
         : objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// filePath
+  /// 可选文件路径 / Optional file path.
   objc.NSString? get filePath {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_filePath);
@@ -3666,7 +4476,7 @@ extension WireCacheProgressEventBridge$Methods on WireCacheProgressEventBridge {
         : objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// initWithKey:url:state:bytesReceived:totalBytes:filePath:errorMessage:
+  /// initWithKey:url:state:bytesReceived:totalBytes:filePath:errorMessage:speedBytesPerSecond:activeThreads:completedChunks:totalChunks:isChunked:isResumed:
   WireCacheProgressEventBridge initWithKey(
     objc.NSString key, {
     required objc.NSString url,
@@ -3675,15 +4485,21 @@ extension WireCacheProgressEventBridge$Methods on WireCacheProgressEventBridge {
     required int totalBytes,
     objc.NSString? filePath,
     objc.NSString? errorMessage,
+    required int speedBytesPerSecond,
+    required int activeThreads,
+    required int completedChunks,
+    required int totalChunks,
+    required bool isChunked,
+    required bool isResumed,
   }) {
     final _$$ref = object$.ref;
     final _$$ref$1 = key.ref;
     final _$$ref$2 = url.ref;
     final _$$ref$3 = filePath?.ref;
     final _$$ref$4 = errorMessage?.ref;
-    final $ret = _objc_msgSend_1pp4lb8(
+    final $ret = _objc_msgSend_1ov0w1o(
       _$$ref.retainAndReturnPointer(),
-      _sel_initWithKey_url_state_bytesReceived_totalBytes_filePath_errorMessage_,
+      _sel_initWithKey_url_state_bytesReceived_totalBytes_filePath_errorMessage_speedBytesPerSecond_activeThreads_completedChunks_totalChunks_isChunked_isResumed_,
       _$$ref$1.pointer,
       _$$ref$2.pointer,
       state.value,
@@ -3691,6 +4507,12 @@ extension WireCacheProgressEventBridge$Methods on WireCacheProgressEventBridge {
       totalBytes,
       _$$ref$3?.pointer ?? ffi.nullptr,
       _$$ref$4?.pointer ?? ffi.nullptr,
+      speedBytesPerSecond,
+      activeThreads,
+      completedChunks,
+      totalChunks,
+      isChunked,
+      isResumed,
     );
     return WireCacheProgressEventBridge.fromPointer(
       $ret,
@@ -3699,20 +4521,44 @@ extension WireCacheProgressEventBridge$Methods on WireCacheProgressEventBridge {
     );
   }
 
-  /// key
+  /// 是否处于分片模式 / Whether chunked mode is active.
+  bool get isChunked {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_91o635(_$$ref.pointer, _sel_isChunked);
+  }
+
+  /// 是否从历史断点恢复 / Whether resumed from checkpoint.
+  bool get isResumed {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_91o635(_$$ref.pointer, _sel_isResumed);
+  }
+
+  /// 缓存键 / Cache key.
   objc.NSString get key {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_key);
     return objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// setBytesReceived:
+  /// 当前活跃线程数 / Active chunk threads.
+  set activeThreads(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setActiveThreads_, value);
+  }
+
+  /// 已接收字节数 / Cumulative bytes received.
   set bytesReceived(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setBytesReceived_, value);
   }
 
-  /// setErrorMessage:
+  /// 已完成分片数 / Completed chunks.
+  set completedChunks(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setCompletedChunks_, value);
+  }
+
+  /// 可选错误消息 / Optional error message.
   set errorMessage(objc.NSString? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -3723,7 +4569,7 @@ extension WireCacheProgressEventBridge$Methods on WireCacheProgressEventBridge {
     );
   }
 
-  /// setFilePath:
+  /// 可选文件路径 / Optional file path.
   set filePath(objc.NSString? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -3734,46 +4580,82 @@ extension WireCacheProgressEventBridge$Methods on WireCacheProgressEventBridge {
     );
   }
 
-  /// setKey:
+  /// 是否处于分片模式 / Whether chunked mode is active.
+  set isChunked(bool value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_1s56lr9(_$$ref.pointer, _sel_setIsChunked_, value);
+  }
+
+  /// 是否从历史断点恢复 / Whether resumed from checkpoint.
+  set isResumed(bool value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_1s56lr9(_$$ref.pointer, _sel_setIsResumed_, value);
+  }
+
+  /// 缓存键 / Cache key.
   set key(objc.NSString value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
     _objc_msgSend_xtuoz7(_$$ref.pointer, _sel_setKey_, _$$ref$1.pointer);
   }
 
-  /// setState:
+  /// 实时下载速率（字节/秒）/ Real-time speed in bytes per second.
+  set speedBytesPerSecond(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setSpeedBytesPerSecond_, value);
+  }
+
+  /// 传输状态 / Transfer state.
   set state(WireCacheTransferState value) {
     final _$$ref = object$.ref;
     _objc_msgSend_4jga6w(_$$ref.pointer, _sel_setState_, value.value);
   }
 
-  /// setTotalBytes:
+  /// 总字节数 / Expected total bytes.
   set totalBytes(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setTotalBytes_, value);
   }
 
-  /// setUrl:
+  /// 总分片数 / Total chunks.
+  set totalChunks(int value) {
+    final _$$ref = object$.ref;
+    _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setTotalChunks_, value);
+  }
+
+  /// 源 URL / Source URL.
   set url(objc.NSString value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
     _objc_msgSend_xtuoz7(_$$ref.pointer, _sel_setUrl_, _$$ref$1.pointer);
   }
 
-  /// state
+  /// 实时下载速率（字节/秒）/ Real-time speed in bytes per second.
+  int get speedBytesPerSecond {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_speedBytesPerSecond);
+  }
+
+  /// 传输状态 / Transfer state.
   WireCacheTransferState get state {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_15m7zba(_$$ref.pointer, _sel_state);
     return WireCacheTransferState.fromValue($ret);
   }
 
-  /// totalBytes
+  /// 总字节数 / Expected total bytes.
   int get totalBytes {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_totalBytes);
   }
 
-  /// url
+  /// 总分片数 / Total chunks.
+  int get totalChunks {
+    final _$$ref = object$.ref;
+    return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_totalChunks);
+  }
+
+  /// 源 URL / Source URL.
   objc.NSString get url {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_url);
@@ -3781,6 +4663,8 @@ extension WireCacheProgressEventBridge$Methods on WireCacheProgressEventBridge {
   }
 }
 
+/// 传输层单次下载请求消息。
+/// Wire message representing a single file download request.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 extension type WireCacheRequestBridge._(objc.ObjCObject object$)
     implements objc.ObjCObject, objc.NSObject {
@@ -3836,14 +4720,35 @@ extension type WireCacheRequestBridge._(objc.ObjCObject object$)
 }
 
 extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
-  /// checksumAlgorithm
+  /// 校验和算法 / Checksum algorithm.
   WireCacheChecksumAlgorithm get checksumAlgorithm {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_l08zce(_$$ref.pointer, _sel_checksumAlgorithm);
     return WireCacheChecksumAlgorithm.fromValue($ret);
   }
 
-  /// customKey
+  /// 可选单请求级分片并发线程数 / Optional per-request chunk download thread count.
+  objc.NSNumber? get chunkDownloadThreads {
+    final _$$ref = object$.ref;
+    final $ret = _objc_msgSend_151sglz(
+      _$$ref.pointer,
+      _sel_chunkDownloadThreads,
+    );
+    return $ret.address == 0
+        ? null
+        : objc.NSNumber.fromPointer($ret, retain: true, release: true);
+  }
+
+  /// 可选单请求级分片大小（字节）/ Optional per-request target chunk size in bytes.
+  objc.NSNumber? get chunkSizeBytes {
+    final _$$ref = object$.ref;
+    final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_chunkSizeBytes);
+    return $ret.address == 0
+        ? null
+        : objc.NSNumber.fromPointer($ret, retain: true, release: true);
+  }
+
+  /// 可选自定义缓存键 / Optional custom cache key.
   objc.NSString? get customKey {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_customKey);
@@ -3852,7 +4757,31 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
         : objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// expectedChecksum
+  /// 可选单请求级分片下载开关 / Optional per-request chunked download override.
+  objc.NSNumber? get enableChunkedDownload {
+    final _$$ref = object$.ref;
+    final $ret = _objc_msgSend_151sglz(
+      _$$ref.pointer,
+      _sel_enableChunkedDownload,
+    );
+    return $ret.address == 0
+        ? null
+        : objc.NSNumber.fromPointer($ret, retain: true, release: true);
+  }
+
+  /// 可选单请求级断点续传开关 / Optional per-request resumable download override.
+  objc.NSNumber? get enableResumableDownload {
+    final _$$ref = object$.ref;
+    final $ret = _objc_msgSend_151sglz(
+      _$$ref.pointer,
+      _sel_enableResumableDownload,
+    );
+    return $ret.address == 0
+        ? null
+        : objc.NSNumber.fromPointer($ret, retain: true, release: true);
+  }
+
+  /// 期望校验摘要 / Expected checksum digest.
   objc.NSString? get expectedChecksum {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_expectedChecksum);
@@ -3861,13 +4790,13 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
         : objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// fallbackToCacheOnError
+  /// 失败时是否回退过期缓存 / Whether to fall back to stale cache on error.
   bool get fallbackToCacheOnError {
     final _$$ref = object$.ref;
     return _objc_msgSend_91o635(_$$ref.pointer, _sel_fallbackToCacheOnError);
   }
 
-  /// fileExtension
+  /// 可选文件扩展名 / Optional file extension.
   objc.NSString? get fileExtension {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_fileExtension);
@@ -3876,20 +4805,20 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
         : objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// forceRefresh
+  /// 是否强制刷新 / Whether to force refresh.
   bool get forceRefresh {
     final _$$ref = object$.ref;
     return _objc_msgSend_91o635(_$$ref.pointer, _sel_forceRefresh);
   }
 
-  /// headers
+  /// 请求级 HTTP 头 / Request-specific HTTP headers.
   objc.NSDictionary get headers {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_headers);
     return objc.NSDictionary.fromPointer($ret, retain: true, release: true);
   }
 
-  /// initWithUrl:customKey:tag:fileExtension:headers:ttlSeconds:forceRefresh:fallbackToCacheOnError:pinned:checksumAlgorithm:expectedChecksum:
+  /// initWithUrl:customKey:tag:fileExtension:headers:ttlSeconds:forceRefresh:fallbackToCacheOnError:pinned:checksumAlgorithm:expectedChecksum:enableChunkedDownload:chunkDownloadThreads:chunkSizeBytes:enableResumableDownload:
   WireCacheRequestBridge initWithUrl(
     objc.NSString url, {
     objc.NSString? customKey,
@@ -3902,6 +4831,10 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
     required bool pinned,
     required WireCacheChecksumAlgorithm checksumAlgorithm,
     objc.NSString? expectedChecksum,
+    objc.NSNumber? enableChunkedDownload,
+    objc.NSNumber? chunkDownloadThreads,
+    objc.NSNumber? chunkSizeBytes,
+    objc.NSNumber? enableResumableDownload,
   }) {
     final _$$ref = object$.ref;
     final _$$ref$1 = url.ref;
@@ -3911,9 +4844,13 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
     final _$$ref$5 = headers.ref;
     final _$$ref$6 = ttlSeconds?.ref;
     final _$$ref$7 = expectedChecksum?.ref;
-    final $ret = _objc_msgSend_wuef0a(
+    final _$$ref$8 = enableChunkedDownload?.ref;
+    final _$$ref$9 = chunkDownloadThreads?.ref;
+    final _$$ref$10 = chunkSizeBytes?.ref;
+    final _$$ref$11 = enableResumableDownload?.ref;
+    final $ret = _objc_msgSend_4lh78i(
       _$$ref.retainAndReturnPointer(),
-      _sel_initWithUrl_customKey_tag_fileExtension_headers_ttlSeconds_forceRefresh_fallbackToCacheOnError_pinned_checksumAlgorithm_expectedChecksum_,
+      _sel_initWithUrl_customKey_tag_fileExtension_headers_ttlSeconds_forceRefresh_fallbackToCacheOnError_pinned_checksumAlgorithm_expectedChecksum_enableChunkedDownload_chunkDownloadThreads_chunkSizeBytes_enableResumableDownload_,
       _$$ref$1.pointer,
       _$$ref$2?.pointer ?? ffi.nullptr,
       _$$ref$3?.pointer ?? ffi.nullptr,
@@ -3925,6 +4862,10 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
       pinned,
       checksumAlgorithm.value,
       _$$ref$7?.pointer ?? ffi.nullptr,
+      _$$ref$8?.pointer ?? ffi.nullptr,
+      _$$ref$9?.pointer ?? ffi.nullptr,
+      _$$ref$10?.pointer ?? ffi.nullptr,
+      _$$ref$11?.pointer ?? ffi.nullptr,
     );
     return WireCacheRequestBridge.fromPointer(
       $ret,
@@ -3933,13 +4874,13 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
     );
   }
 
-  /// pinned
+  /// 是否置顶 / Whether to pin the entry.
   bool get pinned {
     final _$$ref = object$.ref;
     return _objc_msgSend_91o635(_$$ref.pointer, _sel_pinned);
   }
 
-  /// setChecksumAlgorithm:
+  /// 校验和算法 / Checksum algorithm.
   set checksumAlgorithm(WireCacheChecksumAlgorithm value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1m2p19g(
@@ -3949,7 +4890,29 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
     );
   }
 
-  /// setCustomKey:
+  /// 可选单请求级分片并发线程数 / Optional per-request chunk download thread count.
+  set chunkDownloadThreads(objc.NSNumber? value) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = value?.ref;
+    _objc_msgSend_xtuoz7(
+      _$$ref.pointer,
+      _sel_setChunkDownloadThreads_,
+      _$$ref$1?.pointer ?? ffi.nullptr,
+    );
+  }
+
+  /// 可选单请求级分片大小（字节）/ Optional per-request target chunk size in bytes.
+  set chunkSizeBytes(objc.NSNumber? value) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = value?.ref;
+    _objc_msgSend_xtuoz7(
+      _$$ref.pointer,
+      _sel_setChunkSizeBytes_,
+      _$$ref$1?.pointer ?? ffi.nullptr,
+    );
+  }
+
+  /// 可选自定义缓存键 / Optional custom cache key.
   set customKey(objc.NSString? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -3960,7 +4923,29 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
     );
   }
 
-  /// setExpectedChecksum:
+  /// 可选单请求级分片下载开关 / Optional per-request chunked download override.
+  set enableChunkedDownload(objc.NSNumber? value) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = value?.ref;
+    _objc_msgSend_xtuoz7(
+      _$$ref.pointer,
+      _sel_setEnableChunkedDownload_,
+      _$$ref$1?.pointer ?? ffi.nullptr,
+    );
+  }
+
+  /// 可选单请求级断点续传开关 / Optional per-request resumable download override.
+  set enableResumableDownload(objc.NSNumber? value) {
+    final _$$ref = object$.ref;
+    final _$$ref$1 = value?.ref;
+    _objc_msgSend_xtuoz7(
+      _$$ref.pointer,
+      _sel_setEnableResumableDownload_,
+      _$$ref$1?.pointer ?? ffi.nullptr,
+    );
+  }
+
+  /// 期望校验摘要 / Expected checksum digest.
   set expectedChecksum(objc.NSString? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -3971,7 +4956,7 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
     );
   }
 
-  /// setFallbackToCacheOnError:
+  /// 失败时是否回退过期缓存 / Whether to fall back to stale cache on error.
   set fallbackToCacheOnError(bool value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1s56lr9(
@@ -3981,7 +4966,7 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
     );
   }
 
-  /// setFileExtension:
+  /// 可选文件扩展名 / Optional file extension.
   set fileExtension(objc.NSString? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -3992,26 +4977,26 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
     );
   }
 
-  /// setForceRefresh:
+  /// 是否强制刷新 / Whether to force refresh.
   set forceRefresh(bool value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1s56lr9(_$$ref.pointer, _sel_setForceRefresh_, value);
   }
 
-  /// setHeaders:
+  /// 请求级 HTTP 头 / Request-specific HTTP headers.
   set headers(objc.NSDictionary value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
     _objc_msgSend_xtuoz7(_$$ref.pointer, _sel_setHeaders_, _$$ref$1.pointer);
   }
 
-  /// setPinned:
+  /// 是否置顶 / Whether to pin the entry.
   set pinned(bool value) {
     final _$$ref = object$.ref;
     _objc_msgSend_1s56lr9(_$$ref.pointer, _sel_setPinned_, value);
   }
 
-  /// setTag:
+  /// 可选分组标签 / Optional category tag.
   set tag(objc.NSString? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -4022,7 +5007,7 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
     );
   }
 
-  /// setTtlSeconds:
+  /// 可选 TTL（秒）/ Optional TTL in seconds.
   set ttlSeconds(objc.NSNumber? value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value?.ref;
@@ -4033,14 +5018,14 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
     );
   }
 
-  /// setUrl:
+  /// 远程下载 URL / Remote download URL.
   set url(objc.NSString value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
     _objc_msgSend_xtuoz7(_$$ref.pointer, _sel_setUrl_, _$$ref$1.pointer);
   }
 
-  /// tag
+  /// 可选分组标签 / Optional category tag.
   objc.NSString? get tag {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_tag);
@@ -4049,7 +5034,7 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
         : objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// ttlSeconds
+  /// 可选 TTL（秒）/ Optional TTL in seconds.
   objc.NSNumber? get ttlSeconds {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_ttlSeconds);
@@ -4058,7 +5043,7 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
         : objc.NSNumber.fromPointer($ret, retain: true, release: true);
   }
 
-  /// url
+  /// 远程下载 URL / Remote download URL.
   objc.NSString get url {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_url);
@@ -4066,10 +5051,19 @@ extension WireCacheRequestBridge$Methods on WireCacheRequestBridge {
   }
 }
 
+/// 传输层缓存拉取结果来源枚举。
+/// Wire enum describing the origin of a resolved cache fetch result.
 enum WireCacheResultSource {
+  /// 本地缓存直接命中 / Direct local cache hit.
   WireCacheResultSourceCacheHit(0),
+
+  /// HTTP 304 条件重校验命中 / Revalidated via HTTP 304 Not Modified.
   WireCacheResultSourceRevalidated(1),
+
+  /// 全新网络下载 / Fresh network download.
   WireCacheResultSourceNetworkDownload(2),
+
+  /// 网络失败后回退过期缓存 / Fallback to stale cache after network error.
   WireCacheResultSourceStaleCacheFallback(3);
 
   final int value;
@@ -4084,6 +5078,8 @@ enum WireCacheResultSource {
   };
 }
 
+/// 传输层缓存统计信息消息。
+/// Wire message carrying aggregated cache statistics.
 /// Generated bridge class from Pigeon that moves data from Swift to Objective-C.
 extension type WireCacheStatsBridge._(objc.ObjCObject object$)
     implements objc.ObjCObject, objc.NSObject {
@@ -4128,33 +5124,33 @@ extension type WireCacheStatsBridge._(objc.ObjCObject object$)
 }
 
 extension WireCacheStatsBridge$Methods on WireCacheStatsBridge {
-  /// bytesByTag
+  /// 分标签字节分布 / Bytes grouped by tag.
   objc.NSDictionary get bytesByTag {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_bytesByTag);
     return objc.NSDictionary.fromPointer($ret, retain: true, release: true);
   }
 
-  /// cacheDirectoryPath
+  /// 缓存目录路径 / Cache directory path.
   objc.NSString get cacheDirectoryPath {
     final _$$ref = object$.ref;
     final $ret = _objc_msgSend_151sglz(_$$ref.pointer, _sel_cacheDirectoryPath);
     return objc.NSString.fromPointer($ret, retain: true, release: true);
   }
 
-  /// evictionCount
+  /// 累计淘汰次数 / Cumulative evictions.
   int get evictionCount {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_evictionCount);
   }
 
-  /// expiredEntries
+  /// 过期条目数 / Expired entries.
   int get expiredEntries {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_expiredEntries);
   }
 
-  /// hitCount
+  /// 累计命中次数 / Cumulative hits.
   int get hitCount {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_hitCount);
@@ -4193,32 +5189,32 @@ extension WireCacheStatsBridge$Methods on WireCacheStatsBridge {
     return WireCacheStatsBridge.fromPointer($ret, retain: false, release: true);
   }
 
-  /// maxDiskCacheBytes
+  /// 最大磁盘配额字节数 / Max disk cache quota bytes.
   int get maxDiskCacheBytes {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_maxDiskCacheBytes);
   }
 
-  /// missCount
+  /// 累计未命中次数 / Cumulative misses.
   int get missCount {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_missCount);
   }
 
-  /// pinnedEntries
+  /// 置顶条目数 / Pinned entries.
   int get pinnedEntries {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_pinnedEntries);
   }
 
-  /// setBytesByTag:
+  /// 分标签字节分布 / Bytes grouped by tag.
   set bytesByTag(objc.NSDictionary value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
     _objc_msgSend_xtuoz7(_$$ref.pointer, _sel_setBytesByTag_, _$$ref$1.pointer);
   }
 
-  /// setCacheDirectoryPath:
+  /// 缓存目录路径 / Cache directory path.
   set cacheDirectoryPath(objc.NSString value) {
     final _$$ref = object$.ref;
     final _$$ref$1 = value.ref;
@@ -4229,74 +5225,90 @@ extension WireCacheStatsBridge$Methods on WireCacheStatsBridge {
     );
   }
 
-  /// setEvictionCount:
+  /// 累计淘汰次数 / Cumulative evictions.
   set evictionCount(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setEvictionCount_, value);
   }
 
-  /// setExpiredEntries:
+  /// 过期条目数 / Expired entries.
   set expiredEntries(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setExpiredEntries_, value);
   }
 
-  /// setHitCount:
+  /// 累计命中次数 / Cumulative hits.
   set hitCount(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setHitCount_, value);
   }
 
-  /// setMaxDiskCacheBytes:
+  /// 最大磁盘配额字节数 / Max disk cache quota bytes.
   set maxDiskCacheBytes(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setMaxDiskCacheBytes_, value);
   }
 
-  /// setMissCount:
+  /// 累计未命中次数 / Cumulative misses.
   set missCount(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setMissCount_, value);
   }
 
-  /// setPinnedEntries:
+  /// 置顶条目数 / Pinned entries.
   set pinnedEntries(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setPinnedEntries_, value);
   }
 
-  /// setTotalBytes:
+  /// 总字节数 / Total bytes.
   set totalBytes(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setTotalBytes_, value);
   }
 
-  /// setTotalEntries:
+  /// 总条目数 / Total entries.
   set totalEntries(int value) {
     final _$$ref = object$.ref;
     _objc_msgSend_17gvxvj(_$$ref.pointer, _sel_setTotalEntries_, value);
   }
 
-  /// totalBytes
+  /// 总字节数 / Total bytes.
   int get totalBytes {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_totalBytes);
   }
 
-  /// totalEntries
+  /// 总条目数 / Total entries.
   int get totalEntries {
     final _$$ref = object$.ref;
     return _objc_msgSend_pysgoz(_$$ref.pointer, _sel_totalEntries);
   }
 }
 
+/// 传输层下载进度事件状态枚举。
+/// Wire enum describing the lifecycle state of a download progress event.
 enum WireCacheTransferState {
+  /// 已启动 / Download started.
   WireCacheTransferStateStarted(0),
+
+  /// 传输进行中 / Download in progress.
   WireCacheTransferStateInProgress(1),
+
+  /// 缓存命中或 304 重校验完成 / Cache hit or 304 revalidated.
   WireCacheTransferStateCacheHit(2),
+
+  /// 下载并提交完成 / Download completed and committed.
   WireCacheTransferStateCompleted(3),
-  WireCacheTransferStateCanceled(4),
-  WireCacheTransferStateFailed(5);
+
+  /// 已暂停并保留断点 / Download paused with checkpoint preserved.
+  WireCacheTransferStatePaused(4),
+
+  /// 已取消 / Download canceled.
+  WireCacheTransferStateCanceled(5),
+
+  /// 下载或校验失败 / Download or checksum verification failed.
+  WireCacheTransferStateFailed(6);
 
   final int value;
   const WireCacheTransferState(this.value);
@@ -4306,8 +5318,9 @@ enum WireCacheTransferState {
     1 => WireCacheTransferStateInProgress,
     2 => WireCacheTransferStateCacheHit,
     3 => WireCacheTransferStateCompleted,
-    4 => WireCacheTransferStateCanceled,
-    5 => WireCacheTransferStateFailed,
+    4 => WireCacheTransferStatePaused,
+    5 => WireCacheTransferStateCanceled,
+    6 => WireCacheTransferStateFailed,
     _ => throw ArgumentError(
       'Unknown value for WireCacheTransferState: $value',
     ),
@@ -4564,6 +5577,17 @@ final _class_WireCacheFetchResultBridge = objc.getClass(
   ).cast(),
 );
 @ffi.Native<ffi.Pointer<objc.ObjCObjectImpl>>(
+  symbol: 'OBJC_CLASS_\$__TtC28xue_hua_navite_cache_manager33WireCacheIncompleteDownloadBridge',
+)
+external ffi.Pointer<objc.ObjCObjectImpl>
+_class_WireCacheIncompleteDownloadBridge_raw;
+final _class_WireCacheIncompleteDownloadBridge = objc.getClass(
+  "xue_hua_navite_cache_manager.WireCacheIncompleteDownloadBridge",
+  () => ffi.Native.addressOf<ffi.Pointer<objc.ObjCObjectImpl>>(
+    _class_WireCacheIncompleteDownloadBridge_raw,
+  ).cast(),
+);
+@ffi.Native<ffi.Pointer<objc.ObjCObjectImpl>>(
   symbol: 'OBJC_CLASS_\$__TtC28xue_hua_navite_cache_manager28WireCacheManagerConfigBridge',
 )
 external ffi.Pointer<objc.ObjCObjectImpl>
@@ -4657,6 +5681,39 @@ final _class__BlockArgs_lsc494 = objc.getClass(
     _class__BlockArgs_lsc494_raw,
   ).cast(),
 );
+final _objc_msgSend_11pzgjf = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Pointer<objc.ObjCObjectImpl> Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Bool,
+          ffi.Bool,
+          ffi.Bool,
+          ffi.Bool,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Bool,
+          ffi.Bool,
+        )
+      >
+    >()
+    .asFunction<
+      ffi.Pointer<objc.ObjCObjectImpl> Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        bool,
+        bool,
+        bool,
+        bool,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        bool,
+        bool,
+      )
+    >();
 final _objc_msgSend_11spmsz = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
@@ -4926,6 +5983,27 @@ final _objc_msgSend_1dl9tpu = objc.msgSendPointer
         ffi.Pointer<objc.ObjCSelector>,
       )
     >();
+final _objc_msgSend_1ged0jd = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Pointer<objc.ObjCObjectImpl> Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Bool,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+        )
+      >
+    >()
+    .asFunction<
+      ffi.Pointer<objc.ObjCObjectImpl> Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        bool,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+      )
+    >();
 final _objc_msgSend_1hz5td9 = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
@@ -4981,35 +6059,6 @@ final _objc_msgSend_1m2p19g = objc.msgSendPointer
         int,
       )
     >();
-final _objc_msgSend_1mkg9c3 = objc.msgSendPointer
-    .cast<
-      ffi.NativeFunction<
-        ffi.Pointer<objc.ObjCObjectImpl> Function(
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Pointer<objc.ObjCSelector>,
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Bool,
-          ffi.Bool,
-          ffi.Bool,
-          ffi.Bool,
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Pointer<objc.ObjCObjectImpl>,
-        )
-      >
-    >()
-    .asFunction<
-      ffi.Pointer<objc.ObjCObjectImpl> Function(
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        ffi.Pointer<objc.ObjCSelector>,
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        bool,
-        bool,
-        bool,
-        bool,
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        ffi.Pointer<objc.ObjCObjectImpl>,
-      )
-    >();
 final _objc_msgSend_1oby3xk = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
@@ -5048,7 +6097,7 @@ final _objc_msgSend_1oj5o8z = objc.msgSendPointer
         ffi.Pointer<objc.ObjCObjectImpl>,
       )
     >();
-final _objc_msgSend_1pp4lb8 = objc.msgSendPointer
+final _objc_msgSend_1ov0w1o = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
         ffi.Pointer<objc.ObjCObjectImpl> Function(
@@ -5061,6 +6110,12 @@ final _objc_msgSend_1pp4lb8 = objc.msgSendPointer
           ffi.Int64,
           ffi.Pointer<objc.ObjCObjectImpl>,
           ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Int64,
+          ffi.Int64,
+          ffi.Int64,
+          ffi.Int64,
+          ffi.Bool,
+          ffi.Bool,
         )
       >
     >()
@@ -5075,6 +6130,43 @@ final _objc_msgSend_1pp4lb8 = objc.msgSendPointer
         int,
         ffi.Pointer<objc.ObjCObjectImpl>,
         ffi.Pointer<objc.ObjCObjectImpl>,
+        int,
+        int,
+        int,
+        int,
+        bool,
+        bool,
+      )
+    >();
+final _objc_msgSend_1r59jm0 = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Pointer<objc.ObjCObjectImpl> Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Long,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Int64,
+          ffi.Bool,
+          ffi.Bool,
+          ffi.Int64,
+          ffi.Int64,
+        )
+      >
+    >()
+    .asFunction<
+      ffi.Pointer<objc.ObjCObjectImpl> Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        int,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        int,
+        bool,
+        bool,
+        int,
+        int,
       )
     >();
 final _objc_msgSend_1s3ecd1 = objc.msgSendPointer
@@ -5183,6 +6275,51 @@ final _objc_msgSend_4jga6w = objc.msgSendPointer
         ffi.Pointer<objc.ObjCObjectImpl>,
         ffi.Pointer<objc.ObjCSelector>,
         int,
+      )
+    >();
+final _objc_msgSend_4lh78i = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Pointer<objc.ObjCObjectImpl> Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Bool,
+          ffi.Bool,
+          ffi.Bool,
+          ffi.Long,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+        )
+      >
+    >()
+    .asFunction<
+      ffi.Pointer<objc.ObjCObjectImpl> Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        bool,
+        bool,
+        bool,
+        int,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
       )
     >();
 final _objc_msgSend_4sp4xj = objc.msgSendPointer
@@ -5304,43 +6441,6 @@ final _objc_msgSend_bscj0h = objc.msgSendPointer
         ffi.Pointer<objc.ObjCSelector>,
       )
     >();
-final _objc_msgSend_dk3ul9 = objc.msgSendPointer
-    .cast<
-      ffi.NativeFunction<
-        ffi.Pointer<objc.ObjCObjectImpl> Function(
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Pointer<objc.ObjCSelector>,
-          ffi.Int64,
-          ffi.Int64,
-          ffi.Int64,
-          ffi.Long,
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Int64,
-          ffi.Int64,
-          ffi.Int64,
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Bool,
-          ffi.Bool,
-        )
-      >
-    >()
-    .asFunction<
-      ffi.Pointer<objc.ObjCObjectImpl> Function(
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        ffi.Pointer<objc.ObjCSelector>,
-        int,
-        int,
-        int,
-        int,
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        int,
-        int,
-        int,
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        bool,
-        bool,
-      )
-    >();
 final _objc_msgSend_e3qsqz = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
@@ -5358,15 +6458,31 @@ final _objc_msgSend_e3qsqz = objc.msgSendPointer
         ffi.Pointer<objc.ObjCProtocolImpl>,
       )
     >();
-final _objc_msgSend_eotpzc = objc.msgSendPointer
+final _objc_msgSend_f7ykcf = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
         ffi.Pointer<objc.ObjCObjectImpl> Function(
           ffi.Pointer<objc.ObjCObjectImpl>,
           ffi.Pointer<objc.ObjCSelector>,
-          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Int64,
+          ffi.Int64,
+          ffi.Int64,
           ffi.Long,
           ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Int64,
+          ffi.Int64,
+          ffi.Int64,
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Bool,
+          ffi.Bool,
+          ffi.Bool,
+          ffi.Int64,
+          ffi.Int64,
+          ffi.Int64,
+          ffi.Bool,
+          ffi.Int64,
+          ffi.Int64,
+          ffi.Int64,
           ffi.Int64,
         )
       >
@@ -5375,9 +6491,25 @@ final _objc_msgSend_eotpzc = objc.msgSendPointer
       ffi.Pointer<objc.ObjCObjectImpl> Function(
         ffi.Pointer<objc.ObjCObjectImpl>,
         ffi.Pointer<objc.ObjCSelector>,
-        ffi.Pointer<objc.ObjCObjectImpl>,
+        int,
+        int,
+        int,
         int,
         ffi.Pointer<objc.ObjCObjectImpl>,
+        int,
+        int,
+        int,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        bool,
+        bool,
+        bool,
+        int,
+        int,
+        int,
+        bool,
+        int,
+        int,
+        int,
         int,
       )
     >();
@@ -5560,7 +6692,7 @@ final _objc_msgSend_uwvaik = objc.msgSendPointer
         ffi.Pointer<objc.ObjCSelector>,
       )
     >();
-final _objc_msgSend_wuef0a = objc.msgSendPointer
+final _objc_msgSend_v68q9x = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
         ffi.Pointer<objc.ObjCObjectImpl> Function(
@@ -5568,15 +6700,14 @@ final _objc_msgSend_wuef0a = objc.msgSendPointer
           ffi.Pointer<objc.ObjCSelector>,
           ffi.Pointer<objc.ObjCObjectImpl>,
           ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Int64,
+          ffi.Int64,
+          ffi.Int64,
+          ffi.Int64,
           ffi.Pointer<objc.ObjCObjectImpl>,
           ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Bool,
-          ffi.Bool,
-          ffi.Bool,
-          ffi.Long,
-          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Int64,
+          ffi.Int64,
         )
       >
     >()
@@ -5586,15 +6717,14 @@ final _objc_msgSend_wuef0a = objc.msgSendPointer
         ffi.Pointer<objc.ObjCSelector>,
         ffi.Pointer<objc.ObjCObjectImpl>,
         ffi.Pointer<objc.ObjCObjectImpl>,
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        bool,
-        bool,
-        bool,
+        int,
+        int,
+        int,
         int,
         ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        int,
+        int,
       )
     >();
 final _objc_msgSend_xtuoz7 = objc.msgSendPointer
@@ -5638,6 +6768,7 @@ final _protocol_CacheProgressFlutterApiBridge = objc.getProtocol(
   "xue_hua_navite_cache_manager.CacheProgressFlutterApiBridge",
   _protocol_CacheProgressFlutterApiBridge_raw,
 );
+late final _sel_activeThreads = objc.registerName("activeThreads");
 late final _sel_alloc = objc.registerName("alloc");
 late final _sel_allocWithZone_ = objc.registerName("allocWithZone:");
 late final _sel_arg0 = objc.registerName("arg0");
@@ -5649,15 +6780,25 @@ late final _sel_bytesByTag = objc.registerName("bytesByTag");
 late final _sel_bytesReceived = objc.registerName("bytesReceived");
 late final _sel_cacheDirectoryPath = objc.registerName("cacheDirectoryPath");
 late final _sel_cacheSubdirectory = objc.registerName("cacheSubdirectory");
-late final _sel_cancelDownloadWithKeyOrUrl_wrappedError_ = objc.registerName(
-  "cancelDownloadWithKeyOrUrl:wrappedError:",
-);
+late final _sel_cancelDownloadWithKeyOrUrl_deletePartial_wrappedError_ = objc
+    .registerName("cancelDownloadWithKeyOrUrl:deletePartial:wrappedError:");
 late final _sel_certificates = objc.registerName("certificates");
 late final _sel_checksum = objc.registerName("checksum");
 late final _sel_checksumAlgorithm = objc.registerName("checksumAlgorithm");
+late final _sel_chunkCount = objc.registerName("chunkCount");
+late final _sel_chunkDownloadThreads = objc.registerName(
+  "chunkDownloadThreads",
+);
+late final _sel_chunkRetryDelayMs = objc.registerName("chunkRetryDelayMs");
+late final _sel_chunkSizeBytes = objc.registerName("chunkSizeBytes");
 late final _sel_clearAllWithIncludePinned_wrappedError_completionHandler_ = objc
     .registerName("clearAllWithIncludePinned:wrappedError:completionHandler:");
+late final _sel_clearIncompleteDownloadsWithWrappedError_completionHandler_ =
+    objc.registerName(
+      "clearIncompleteDownloadsWithWrappedError:completionHandler:",
+    );
 late final _sel_code = objc.registerName("code");
+late final _sel_completedChunks = objc.registerName("completedChunks");
 late final _sel_configureWithPigeonVar_args_wrappedError_completionHandler_ =
     objc.registerName(
       "configureWithPigeonVar_args:wrappedError:completionHandler:",
@@ -5688,8 +6829,15 @@ late final _sel_downloadFileWithPigeonVar_args_wrappedError_completionHandler_ =
     objc.registerName(
       "downloadFileWithPigeonVar_args:wrappedError:completionHandler:",
     );
+late final _sel_downloadedBytes = objc.registerName("downloadedBytes");
 late final _sel_eTag = objc.registerName("eTag");
 late final _sel_elapsedMs = objc.registerName("elapsedMs");
+late final _sel_enableChunkedDownload = objc.registerName(
+  "enableChunkedDownload",
+);
+late final _sel_enableResumableDownload = objc.registerName(
+  "enableResumableDownload",
+);
 late final _sel_encodeWithCoder_ = objc.registerName("encodeWithCoder:");
 late final _sel_entry = objc.registerName("entry");
 late final _sel_errorMessage = objc.registerName("errorMessage");
@@ -5720,43 +6868,54 @@ late final _sel_headers = objc.registerName("headers");
 late final _sel_hitCount = objc.registerName("hitCount");
 late final _sel_httpStatusCode = objc.registerName("httpStatusCode");
 late final _sel_identity = objc.registerName("identity");
+late final _sel_incompleteDownloadTtlSeconds = objc.registerName(
+  "incompleteDownloadTtlSeconds",
+);
 late final _sel_init = objc.registerName("init");
 late final _sel_initWithCode_message_details_ = objc.registerName(
   "initWithCode:message:details:",
 );
 late final _sel_initWithCoder_ = objc.registerName("initWithCoder:");
 late final _sel_initWithData_type_ = objc.registerName("initWithData:type:");
-late final _sel_initWithEntry_source_httpStatusCode_elapsedMs_ = objc
-    .registerName("initWithEntry:source:httpStatusCode:elapsedMs:");
+late final _sel_initWithEntry_source_httpStatusCode_elapsedMs_usedChunkedDownload_resumedFromPartial_chunkCount_threadsUsed_ =
+    objc.registerName(
+      "initWithEntry:source:httpStatusCode:elapsedMs:usedChunkedDownload:resumedFromPartial:chunkCount:threadsUsed:",
+    );
 late final _sel_initWithKey_url_filePath_sizeBytes_createdAtMs_lastAccessedAtMs_expiresAtMs_hitCount_tag_mimeType_eTag_lastModified_checksum_checksumAlgorithm_pinned_ =
     objc.registerName(
       "initWithKey:url:filePath:sizeBytes:createdAtMs:lastAccessedAtMs:expiresAtMs:hitCount:tag:mimeType:eTag:lastModified:checksum:checksumAlgorithm:pinned:",
     );
-late final _sel_initWithKey_url_state_bytesReceived_totalBytes_filePath_errorMessage_ =
+late final _sel_initWithKey_url_state_bytesReceived_totalBytes_filePath_errorMessage_speedBytesPerSecond_activeThreads_completedChunks_totalChunks_isChunked_isResumed_ =
     objc.registerName(
-      "initWithKey:url:state:bytesReceived:totalBytes:filePath:errorMessage:",
+      "initWithKey:url:state:bytesReceived:totalBytes:filePath:errorMessage:speedBytesPerSecond:activeThreads:completedChunks:totalChunks:isChunked:isResumed:",
     );
-late final _sel_initWithMaxDiskCacheBytes_maxEntries_defaultTtlSeconds_evictionPolicy_cacheSubdirectory_maxConcurrentDownloads_connectTimeoutMs_readTimeoutMs_defaultHeaders_respectHttpCacheHeaders_autoTrimOnWrite_ =
+late final _sel_initWithKey_url_totalBytes_downloadedBytes_totalChunks_completedChunks_eTag_lastModified_updatedAtMs_expiresAtMs_ =
     objc.registerName(
-      "initWithMaxDiskCacheBytes:maxEntries:defaultTtlSeconds:evictionPolicy:cacheSubdirectory:maxConcurrentDownloads:connectTimeoutMs:readTimeoutMs:defaultHeaders:respectHttpCacheHeaders:autoTrimOnWrite:",
+      "initWithKey:url:totalBytes:downloadedBytes:totalChunks:completedChunks:eTag:lastModified:updatedAtMs:expiresAtMs:",
+    );
+late final _sel_initWithMaxDiskCacheBytes_maxEntries_defaultTtlSeconds_evictionPolicy_cacheSubdirectory_maxConcurrentDownloads_connectTimeoutMs_readTimeoutMs_defaultHeaders_respectHttpCacheHeaders_autoTrimOnWrite_enableChunkedDownload_chunkDownloadThreads_minChunkedDownloadBytes_chunkSizeBytes_enableResumableDownload_maxChunkRetries_chunkRetryDelayMs_incompleteDownloadTtlSeconds_maxTotalDownloadConnections_ =
+    objc.registerName(
+      "initWithMaxDiskCacheBytes:maxEntries:defaultTtlSeconds:evictionPolicy:cacheSubdirectory:maxConcurrentDownloads:connectTimeoutMs:readTimeoutMs:defaultHeaders:respectHttpCacheHeaders:autoTrimOnWrite:enableChunkedDownload:chunkDownloadThreads:minChunkedDownloadBytes:chunkSizeBytes:enableResumableDownload:maxChunkRetries:chunkRetryDelayMs:incompleteDownloadTtlSeconds:maxTotalDownloadConnections:",
     );
 late final _sel_initWithNumber_type_ = objc.registerName(
   "initWithNumber:type:",
 );
-late final _sel_initWithPlatformName_supportsFileSystemPaths_supportsConditionalHttpRevalidation_supportsNativeCryptoHash_supportsLowDiskSpaceNotifications_storageMechanism_defaultCacheRootPath_ =
+late final _sel_initWithPlatformName_supportsFileSystemPaths_supportsConditionalHttpRevalidation_supportsNativeCryptoHash_supportsLowDiskSpaceNotifications_storageMechanism_defaultCacheRootPath_supportsChunkedDownload_supportsResumableDownload_ =
     objc.registerName(
-      "initWithPlatformName:supportsFileSystemPaths:supportsConditionalHttpRevalidation:supportsNativeCryptoHash:supportsLowDiskSpaceNotifications:storageMechanism:defaultCacheRootPath:",
+      "initWithPlatformName:supportsFileSystemPaths:supportsConditionalHttpRevalidation:supportsNativeCryptoHash:supportsLowDiskSpaceNotifications:storageMechanism:defaultCacheRootPath:supportsChunkedDownload:supportsResumableDownload:",
     );
 late final _sel_initWithTotalEntries_totalBytes_expiredEntries_pinnedEntries_maxDiskCacheBytes_cacheDirectoryPath_hitCount_missCount_evictionCount_bytesByTag_ =
     objc.registerName(
       "initWithTotalEntries:totalBytes:expiredEntries:pinnedEntries:maxDiskCacheBytes:cacheDirectoryPath:hitCount:missCount:evictionCount:bytesByTag:",
     );
-late final _sel_initWithUrl_customKey_tag_fileExtension_headers_ttlSeconds_forceRefresh_fallbackToCacheOnError_pinned_checksumAlgorithm_expectedChecksum_ =
+late final _sel_initWithUrl_customKey_tag_fileExtension_headers_ttlSeconds_forceRefresh_fallbackToCacheOnError_pinned_checksumAlgorithm_expectedChecksum_enableChunkedDownload_chunkDownloadThreads_chunkSizeBytes_enableResumableDownload_ =
     objc.registerName(
-      "initWithUrl:customKey:tag:fileExtension:headers:ttlSeconds:forceRefresh:fallbackToCacheOnError:pinned:checksumAlgorithm:expectedChecksum:",
+      "initWithUrl:customKey:tag:fileExtension:headers:ttlSeconds:forceRefresh:fallbackToCacheOnError:pinned:checksumAlgorithm:expectedChecksum:enableChunkedDownload:chunkDownloadThreads:chunkSizeBytes:enableResumableDownload:",
     );
+late final _sel_isChunked = objc.registerName("isChunked");
 late final _sel_isEqual_ = objc.registerName("isEqual:");
 late final _sel_isKindOfClass_ = objc.registerName("isKindOfClass:");
+late final _sel_isResumed = objc.registerName("isResumed");
 late final _sel_key = objc.registerName("key");
 late final _sel_lastAccessedAtMs = objc.registerName("lastAccessedAtMs");
 late final _sel_lastModified = objc.registerName("lastModified");
@@ -5764,19 +6923,33 @@ late final _sel_listEntriesWithTag_includeExpired_wrappedError_completionHandler
     objc.registerName(
       "listEntriesWithTag:includeExpired:wrappedError:completionHandler:",
     );
+late final _sel_listIncompleteDownloadsWithWrappedError_completionHandler_ =
+    objc.registerName(
+      "listIncompleteDownloadsWithWrappedError:completionHandler:",
+    );
+late final _sel_maxChunkRetries = objc.registerName("maxChunkRetries");
 late final _sel_maxConcurrentDownloads = objc.registerName(
   "maxConcurrentDownloads",
 );
 late final _sel_maxDiskCacheBytes = objc.registerName("maxDiskCacheBytes");
 late final _sel_maxEntries = objc.registerName("maxEntries");
+late final _sel_maxTotalDownloadConnections = objc.registerName(
+  "maxTotalDownloadConnections",
+);
 late final _sel_message = objc.registerName("message");
 late final _sel_mimeType = objc.registerName("mimeType");
+late final _sel_minChunkedDownloadBytes = objc.registerName(
+  "minChunkedDownloadBytes",
+);
 late final _sel_missCount = objc.registerName("missCount");
 late final _sel_new = objc.registerName("new");
 late final _sel_number = objc.registerName("number");
 late final _sel_onProgressWithPigeonVar_args_error_completionHandler_ = objc
     .registerName("onProgressWithPigeonVar_args:error:completionHandler:");
 late final _sel_password = objc.registerName("password");
+late final _sel_pauseDownloadWithKeyOrUrl_wrappedError_ = objc.registerName(
+  "pauseDownloadWithKeyOrUrl:wrappedError:",
+);
 late final _sel_persistence = objc.registerName("persistence");
 late final _sel_pigeonEngineKeyOf_ = objc.registerName("pigeonEngineKeyOf:");
 late final _sel_pigeonResolveInstanceWithEngineId_affinityKey_name_ = objc
@@ -5812,6 +6985,8 @@ late final _sel_removeFileWithKeyOrUrl_wrappedError_completionHandler_ = objc
 late final _sel_respectHttpCacheHeaders = objc.registerName(
   "respectHttpCacheHeaders",
 );
+late final _sel_resumedFromPartial = objc.registerName("resumedFromPartial");
+late final _sel_setActiveThreads_ = objc.registerName("setActiveThreads:");
 late final _sel_setAutoTrimOnWrite_ = objc.registerName("setAutoTrimOnWrite:");
 late final _sel_setBytesByTag_ = objc.registerName("setBytesByTag:");
 late final _sel_setBytesReceived_ = objc.registerName("setBytesReceived:");
@@ -5825,7 +7000,16 @@ late final _sel_setChecksumAlgorithm_ = objc.registerName(
   "setChecksumAlgorithm:",
 );
 late final _sel_setChecksum_ = objc.registerName("setChecksum:");
+late final _sel_setChunkCount_ = objc.registerName("setChunkCount:");
+late final _sel_setChunkDownloadThreads_ = objc.registerName(
+  "setChunkDownloadThreads:",
+);
+late final _sel_setChunkRetryDelayMs_ = objc.registerName(
+  "setChunkRetryDelayMs:",
+);
+late final _sel_setChunkSizeBytes_ = objc.registerName("setChunkSizeBytes:");
 late final _sel_setCode_ = objc.registerName("setCode:");
+late final _sel_setCompletedChunks_ = objc.registerName("setCompletedChunks:");
 late final _sel_setConnectTimeoutMs_ = objc.registerName(
   "setConnectTimeoutMs:",
 );
@@ -5839,8 +7023,15 @@ late final _sel_setDefaultTtlSeconds_ = objc.registerName(
   "setDefaultTtlSeconds:",
 );
 late final _sel_setDetails_ = objc.registerName("setDetails:");
+late final _sel_setDownloadedBytes_ = objc.registerName("setDownloadedBytes:");
 late final _sel_setETag_ = objc.registerName("setETag:");
 late final _sel_setElapsedMs_ = objc.registerName("setElapsedMs:");
+late final _sel_setEnableChunkedDownload_ = objc.registerName(
+  "setEnableChunkedDownload:",
+);
+late final _sel_setEnableResumableDownload_ = objc.registerName(
+  "setEnableResumableDownload:",
+);
 late final _sel_setEntry_ = objc.registerName("setEntry:");
 late final _sel_setErrorMessage_ = objc.registerName("setErrorMessage:");
 late final _sel_setEvictionCount_ = objc.registerName("setEvictionCount:");
@@ -5859,11 +7050,17 @@ late final _sel_setForceRefresh_ = objc.registerName("setForceRefresh:");
 late final _sel_setHeaders_ = objc.registerName("setHeaders:");
 late final _sel_setHitCount_ = objc.registerName("setHitCount:");
 late final _sel_setHttpStatusCode_ = objc.registerName("setHttpStatusCode:");
+late final _sel_setIncompleteDownloadTtlSeconds_ = objc.registerName(
+  "setIncompleteDownloadTtlSeconds:",
+);
+late final _sel_setIsChunked_ = objc.registerName("setIsChunked:");
+late final _sel_setIsResumed_ = objc.registerName("setIsResumed:");
 late final _sel_setKey_ = objc.registerName("setKey:");
 late final _sel_setLastAccessedAtMs_ = objc.registerName(
   "setLastAccessedAtMs:",
 );
 late final _sel_setLastModified_ = objc.registerName("setLastModified:");
+late final _sel_setMaxChunkRetries_ = objc.registerName("setMaxChunkRetries:");
 late final _sel_setMaxConcurrentDownloads_ = objc.registerName(
   "setMaxConcurrentDownloads:",
 );
@@ -5871,8 +7068,14 @@ late final _sel_setMaxDiskCacheBytes_ = objc.registerName(
   "setMaxDiskCacheBytes:",
 );
 late final _sel_setMaxEntries_ = objc.registerName("setMaxEntries:");
+late final _sel_setMaxTotalDownloadConnections_ = objc.registerName(
+  "setMaxTotalDownloadConnections:",
+);
 late final _sel_setMessage_ = objc.registerName("setMessage:");
 late final _sel_setMimeType_ = objc.registerName("setMimeType:");
+late final _sel_setMinChunkedDownloadBytes_ = objc.registerName(
+  "setMinChunkedDownloadBytes:",
+);
 late final _sel_setMissCount_ = objc.registerName("setMissCount:");
 late final _sel_setNumber_ = objc.registerName("setNumber:");
 late final _sel_setPinnedEntries_ = objc.registerName("setPinnedEntries:");
@@ -5886,11 +7089,20 @@ late final _sel_setReadTimeoutMs_ = objc.registerName("setReadTimeoutMs:");
 late final _sel_setRespectHttpCacheHeaders_ = objc.registerName(
   "setRespectHttpCacheHeaders:",
 );
+late final _sel_setResumedFromPartial_ = objc.registerName(
+  "setResumedFromPartial:",
+);
 late final _sel_setSizeBytes_ = objc.registerName("setSizeBytes:");
 late final _sel_setSource_ = objc.registerName("setSource:");
+late final _sel_setSpeedBytesPerSecond_ = objc.registerName(
+  "setSpeedBytesPerSecond:",
+);
 late final _sel_setState_ = objc.registerName("setState:");
 late final _sel_setStorageMechanism_ = objc.registerName(
   "setStorageMechanism:",
+);
+late final _sel_setSupportsChunkedDownload_ = objc.registerName(
+  "setSupportsChunkedDownload:",
 );
 late final _sel_setSupportsConditionalHttpRevalidation_ = objc.registerName(
   "setSupportsConditionalHttpRevalidation:",
@@ -5904,16 +7116,29 @@ late final _sel_setSupportsLowDiskSpaceNotifications_ = objc.registerName(
 late final _sel_setSupportsNativeCryptoHash_ = objc.registerName(
   "setSupportsNativeCryptoHash:",
 );
+late final _sel_setSupportsResumableDownload_ = objc.registerName(
+  "setSupportsResumableDownload:",
+);
 late final _sel_setTag_ = objc.registerName("setTag:");
+late final _sel_setThreadsUsed_ = objc.registerName("setThreadsUsed:");
 late final _sel_setTotalBytes_ = objc.registerName("setTotalBytes:");
+late final _sel_setTotalChunks_ = objc.registerName("setTotalChunks:");
 late final _sel_setTotalEntries_ = objc.registerName("setTotalEntries:");
 late final _sel_setTtlSeconds_ = objc.registerName("setTtlSeconds:");
 late final _sel_setType_ = objc.registerName("setType:");
+late final _sel_setUpdatedAtMs_ = objc.registerName("setUpdatedAtMs:");
 late final _sel_setUrl_ = objc.registerName("setUrl:");
+late final _sel_setUsedChunkedDownload_ = objc.registerName(
+  "setUsedChunkedDownload:",
+);
 late final _sel_sizeBytes = objc.registerName("sizeBytes");
 late final _sel_source = objc.registerName("source");
+late final _sel_speedBytesPerSecond = objc.registerName("speedBytesPerSecond");
 late final _sel_state = objc.registerName("state");
 late final _sel_storageMechanism = objc.registerName("storageMechanism");
+late final _sel_supportsChunkedDownload = objc.registerName(
+  "supportsChunkedDownload",
+);
 late final _sel_supportsConditionalHttpRevalidation = objc.registerName(
   "supportsConditionalHttpRevalidation",
 );
@@ -5926,11 +7151,16 @@ late final _sel_supportsLowDiskSpaceNotifications = objc.registerName(
 late final _sel_supportsNativeCryptoHash = objc.registerName(
   "supportsNativeCryptoHash",
 );
+late final _sel_supportsResumableDownload = objc.registerName(
+  "supportsResumableDownload",
+);
 late final _sel_supportsSecureCoding = objc.registerName(
   "supportsSecureCoding",
 );
 late final _sel_tag = objc.registerName("tag");
+late final _sel_threadsUsed = objc.registerName("threadsUsed");
 late final _sel_totalBytes = objc.registerName("totalBytes");
+late final _sel_totalChunks = objc.registerName("totalChunks");
 late final _sel_totalEntries = objc.registerName("totalEntries");
 late final _sel_trimToSizeWithMaxBytes_wrappedError_completionHandler_ = objc
     .registerName("trimToSizeWithMaxBytes:wrappedError:completionHandler:");
@@ -5939,7 +7169,9 @@ late final _sel_type = objc.registerName("type");
 late final _sel_unregisterInstanceWithApi_name_ = objc.registerName(
   "unregisterInstanceWithApi:name:",
 );
+late final _sel_updatedAtMs = objc.registerName("updatedAtMs");
 late final _sel_url = objc.registerName("url");
+late final _sel_usedChunkedDownload = objc.registerName("usedChunkedDownload");
 late final _sel_user = objc.registerName("user");
 typedef instancetype = ffi.Pointer<objc.ObjCObjectImpl>;
 typedef Dartinstancetype = objc.ObjCObject;

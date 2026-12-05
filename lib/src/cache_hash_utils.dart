@@ -1,17 +1,35 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+/// 供 Web 平台与单元测试使用的纯 Dart MD5 与 SHA-256 哈希工具集。
+///
 /// Pure-Dart MD5 and SHA-256 hash implementations used by the Web platform
 /// and testing utilities.
 class CacheHashUtils {
   const CacheHashUtils._();
 
+  /// 对输入字符串 [input] 计算确定性的 64 位小写十六进制 SHA-256 缓存键。
+  ///
   /// Computes a deterministic 64-character lowercase hex SHA-256 key from [input].
+  ///
+  /// 参数 / Parameters:
+  /// - [input]: 待哈希的 UTF-8 字符串 / Input UTF-8 string.
+  ///
+  /// 返回 / Returns:
+  /// 64 位小写十六进制 SHA-256 摘要 / 64-character lowercase hex SHA-256 digest.
   static String sha256String(String input) {
     return sha256Hex(Uint8List.fromList(utf8.encode(input)));
   }
 
+  /// 对字节数组 [bytes] 计算小写十六进制 SHA-256 摘要。
+  ///
   /// Computes a lowercase hex SHA-256 digest of [bytes].
+  ///
+  /// 参数 / Parameters:
+  /// - [bytes]: 原始字节数组 / Raw input bytes.
+  ///
+  /// 返回 / Returns:
+  /// 64 位小写十六进制 SHA-256 摘要 / 64-character lowercase hex SHA-256 digest.
   static String sha256Hex(Uint8List bytes) {
     const k = <int>[
       0x428a2f98,
@@ -162,7 +180,15 @@ class CacheHashUtils {
     return out.toString();
   }
 
+  /// 对字节数组 [bytes] 计算小写十六进制 MD5 摘要。
+  ///
   /// Computes a lowercase hex MD5 digest of [bytes].
+  ///
+  /// 参数 / Parameters:
+  /// - [bytes]: 原始字节数组 / Raw input bytes.
+  ///
+  /// 返回 / Returns:
+  /// 32 位小写十六进制 MD5 摘要 / 32-character lowercase hex MD5 digest.
   static String md5Hex(Uint8List bytes) {
     const s = <int>[
       7,

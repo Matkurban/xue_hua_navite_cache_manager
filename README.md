@@ -8,6 +8,11 @@ A production-ready, cross-platform native network file cache manager and zero-ja
 
 ## Features
 
+- **Multi-Threaded Chunked & Resumable Download Engine (v1.4.0)**:
+  - **Zero-Extra-RTT First-Chunk Range Probe**: Sends `GET` with `Range: bytes=0-(threshold-1)` and `Accept-Encoding: identity`. Small files complete in 1 RTT with zero overhead, while large files automatically split across concurrent chunk workers (`chunkDownloadThreads`, default `3`).
+  - **Disk-Backed Pause & Resume**: Call `pauseDownload(keyOrUrl)` to flush progress to `<key>.partial` + `<key>.partial.meta` and `resumeDownload(request)` later—even across process restarts. Inspect or clean checkpoints via `listIncompleteDownloads()` and `clearIncompleteDownloads()`.
+  - **`If-Range` Safety, Retries & Streaming Hashing**: Automatically detects remote file changes via `If-Range`, retries transient chunk errors with exponential backoff, caps global sockets with `maxTotalDownloadConnections`, and verifies MD5/SHA-256 via 64 KB streaming I/O.
+  - **Live Speed & Chunk Telemetry**: `CacheProgressEvent` reports `speedBytesPerSecond`, `activeThreads`, `completedChunks`, `totalChunks`, `isChunked`, and `isResumed`.
 - **Zero-Jank `CachedNetworkImage` & `CachedNetworkImageProvider`**:
   - **Synchronous `ImageCache` Short-Circuit**: Automatically skips fade animations when an image hits Flutter's in-memory `ImageCache` (`wasSynchronouslyLoaded`), preventing list/grid scroll flicker.
   - **Zero-Copy Engine IO Decoding**: Loads cached files directly on the Flutter Engine IO thread via `ui.ImmutableBuffer.fromFilePath` without copying multi-megabyte `Uint8List` arrays across FFI/JNI/channels.
@@ -15,14 +20,14 @@ A production-ready, cross-platform native network file cache manager and zero-ja
 - **10,000+ Entries High-Throughput Index Engine**:
   - Defaults to `maxEntries = 20000` with `O(1)` running byte quota tracking (`totalCachedBytes`) and **600ms debounced asynchronous index flushing** so thousands of rapid cache hits/writes coalesce into a single non-blocking background disk write without SQLite FFI overhead.
 - **6-Platform Native Engine**:
-  - **Android**: `HttpURLConnection` + `MessageDigest` (`MD5` / `SHA-256`) + atomic file persistence under `Context.getCacheDir()`.
-  - **iOS**: `URLSession` + Apple `CryptoKit` + `NSCachesDirectory` with `NSURLIsExcludedFromBackupKey` enabled automatically.
-  - **macOS**: `URLSession` + Apple `CryptoKit` + `~/Library/Caches/<BundleID>/`.
-  - **Windows**: Native `WinHTTP` + Windows `BCrypt` (`MD5` / `SHA-256`) + `%LOCALAPPDATA%\Temp\`.
-  - **Linux**: GLib `GChecksum` (`MD5` / `SHA-256`) + `XDG_CACHE_HOME` (`g_get_user_cache_dir()`) + `curl` transfer.
-  - **Web**: Browser `CacheStorage` API (`window.caches`) + `fetch()` (`AbortController`) + `Blob` Object URLs + debounced `localStorage` metadata index.
+  - **Android**: `HttpURLConnection` + `FileChannel` positional chunk writes + streaming `MessageDigest` (`MD5` / `SHA-256`) under `Context.getCacheDir()`.
+  - **iOS**: `URLSession` + POSIX `pwrite` + streaming Apple `CryptoKit` + `NSCachesDirectory` (`NSURLIsExcludedFromBackupKey`).
+  - **macOS**: `URLSession` + POSIX `pwrite` + streaming Apple `CryptoKit` + `~/Library/Caches/<BundleID>/`.
+  - **Windows**: Streaming `WinHTTP` + per-thread `SetFilePointerEx`/`WriteFile` + streaming `BCrypt` (`MD5` / `SHA-256`).
+  - **Linux**: Async `g_spawn_async_with_pipes` `curl` + POSIX `pwrite` + `SIGTERM` instant pause/cancel + streaming GLib `GChecksum`.
+  - **Web**: Browser `CacheStorage` API (`window.caches`) + `fetch()` (`AbortController`) + Range chunk persistence + debounced `localStorage` index.
 - **Smart HTTP Cache Revalidation**: Automatically stores `ETag` and `Last-Modified` response headers and sends `If-None-Match` / `If-Modified-Since` on subsequent refreshes to save bandwidth via `304 Not Modified`.
-- **Resilient Offline Fallback**: When `fallbackToCacheOnError: true` (default), returns existing cached files if the device is offline or the remote server fails.
+- **Resilient Offline Fallback**: When `fallbackToCacheOnError: true` (default), returns existing cached files if the device is offline or the remote server fails (`PAUSED` and `CANCELED` never trigger fallback).
 - **Flexible Quota & Eviction Policies**: Supports `LRU` (Least Recently Used), `LFU` (Least Frequently Used), `FIFO` (First In, First Out), and `ttlOnly` eviction strategies with entry pinning (`pinned: true`).
 - **Native Checksum Verification**: Validates downloaded files against expected `MD5` or `SHA-256` hex digests before committing them to cache.
 - **Built-in AI Coding Agent Skill**: Ships with a standard package skill in `skills/xue-hua-navite-cache-manager/SKILL.md` compatible with `dart run skills@ get`.
@@ -33,11 +38,11 @@ A production-ready, cross-platform native network file cache manager and zero-ja
 | :--- | :--- | :--- |
 | **Dart SDK** | `^3.13.0` | `ffi`, `jni`, `objective_c`, `web: ^1.1.2` |
 | **Flutter** | `>=3.47.0` | Pigeon Native Interop (FFI / JNI) + Desktop Channels, `flutter_web_plugins` |
-| **Android** | API 24+ (Android 7.0+) | `HttpURLConnection`, `MessageDigest`, `Context.cacheDir` |
-| **iOS** | iOS 15.0+ | `URLSession`, `CryptoKit`, `FileManager (.cachesDirectory)` |
-| **macOS** | macOS 12.0+ | `URLSession`, `CryptoKit`, `FileManager (.cachesDirectory)` |
-| **Windows** | Windows 10+ | `WinHTTP`, `BCrypt`, `SHGetKnownFolderPath` |
-| **Linux** | GLib 2.56+ / GTK 3 | `GLib`, `GChecksum`, `curl` |
+| **Android** | API 24+ (Android 7.0+) | `HttpURLConnection`, `FileChannel`, `MessageDigest`, `Context.cacheDir` |
+| **iOS** | iOS 15.0+ | `URLSession`, POSIX `pwrite`, `CryptoKit`, `FileManager (.cachesDirectory)` |
+| **macOS** | macOS 12.0+ | `URLSession`, POSIX `pwrite`, `CryptoKit`, `FileManager (.cachesDirectory)` |
+| **Windows** | Windows 10+ | `WinHTTP`, `WriteFile`, `BCrypt`, `SHGetKnownFolderPath` |
+| **Linux** | GLib 2.56+ / GTK 3 | `GLib`, `g_spawn_async_with_pipes`, `pwrite`, `GChecksum`, `curl` |
 | **Web** | Modern Browsers | `window.caches` (`CacheStorage`), `fetch`, `URL.createObjectURL` |
 
 ## Installation & Platform Setup
@@ -46,7 +51,7 @@ Add `xue_hua_navite_cache_manager` to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  xue_hua_navite_cache_manager: ^1.3.2
+  xue_hua_navite_cache_manager: ^1.4.0
 ```
 
 ### Android

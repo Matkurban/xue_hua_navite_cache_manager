@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <queue>
 #include <thread>
 #include <utility>
@@ -226,19 +227,6 @@ bool OpenWinHttpGet(
     return false;
   }
 
-  // 注册到 DownloadControl，保证暂停/取消能立即打断阻塞中的 WinHttpReceiveResponse / ReadData
-  out_handle->active_guard = std::make_shared<ActiveWinHttpHandle>();
-  out_handle->active_guard->request_handle = out_handle->request;
-  out_handle->bound_control = control;
-  if (control) {
-    control->RegisterHandle(out_handle->active_guard);
-    if (control->IsStopped()) {
-      out_handle->Close();
-      *out_error = "Stopped";
-      return false;
-    }
-  }
-
   std::map<std::string, std::pair<std::string, std::string>> merged;
   for (const auto& kv : default_headers) {
     const std::string clean = SanitizeHeaderName(kv.first);
@@ -270,6 +258,19 @@ bool OpenWinHttpGet(
                              static_cast<DWORD>(hdr.size()),
                              WINHTTP_ADDREQ_FLAG_ADD |
                                  WINHTTP_ADDREQ_FLAG_REPLACE);
+  }
+
+  // 注册到 DownloadControl，保证暂停/取消能立即打断阻塞中的 WinHttpReceiveResponse / ReadData
+  out_handle->active_guard = std::make_shared<ActiveWinHttpHandle>();
+  out_handle->active_guard->request_handle = out_handle->request;
+  out_handle->bound_control = control;
+  if (control) {
+    control->RegisterHandle(out_handle->active_guard);
+    if (control->IsStopped()) {
+      out_handle->Close();
+      *out_error = "Stopped";
+      return false;
+    }
   }
 
   BOOL ok = WinHttpSendRequest(out_handle->request,
@@ -858,7 +859,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
       out.error_msg = "Failed reading response body";
       return out;
     }
-    if (expected_total > 0 && received != expected_total) {
+    if (expected_total >= 0 && received != expected_total) {
       std::error_code ec;
       fs::remove(tmp_path, ec);
       DownloadOutcome out;
@@ -870,7 +871,8 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
                        cache_control, false, false, 1, 1);
   };
 
-  auto run_single_get = [&](bool allow_conditional) -> DownloadOutcome {
+  std::function<DownloadOutcome(bool)> run_single_get =
+      [&](bool allow_conditional) -> DownloadOutcome {
     std::map<std::string, std::string> extra;
     extra["Accept-Encoding"] = "identity";
     if (allow_conditional && cfg.respect_http_cache_headers && has_existing) {

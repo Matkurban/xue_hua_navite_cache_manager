@@ -163,9 +163,8 @@ final class WebPartialMeta {
   int get completedChunks => chunks.where((c) => c.completed).length;
 
   /// 已落盘的累计字节数 / Total persisted bytes across completed chunks.
-  int get downloadedBytes => chunks
-      .where((c) => c.completed)
-      .fold<int>(0, (sum, c) => sum + c.length);
+  int get downloadedBytes =>
+      chunks.where((c) => c.completed).fold<int>(0, (sum, c) => sum + c.length);
 
   /// 转换为公开模型 [CacheIncompleteDownload]。
   ///

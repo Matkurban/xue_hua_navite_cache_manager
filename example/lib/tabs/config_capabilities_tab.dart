@@ -187,8 +187,8 @@ class ConfigCapabilitiesTab extends StatelessWidget {
                           divisions: 22,
                           label: '$maxConns conns',
                           onChanged: (double v) =>
-                              controller.maxTotalDownloadConnections.value =
-                                  v.round(),
+                              controller.maxTotalDownloadConnections.value = v
+                                  .round(),
                         ),
                       ],
                     );

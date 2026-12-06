@@ -372,10 +372,15 @@ void main() {
           return;
         }
         if (path == '/empty.bin') {
-          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          final String? rangeHeader = req.headers.value(
+            HttpHeaders.rangeHeader,
+          );
           if (rangeHeader != null) {
             req.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
-            req.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */0');
+            req.response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes */0',
+            );
             await req.response.close();
             return;
           }
@@ -472,8 +477,8 @@ void main() {
         // Expected PAUSED exception
       }
 
-      final List<CacheIncompleteDownload> incomplete =
-          await cache.listIncompleteDownloads();
+      final List<CacheIncompleteDownload> incomplete = await cache
+          .listIncompleteDownloads();
       expect(incomplete.any((e) => e.url == resumableUrl), isTrue);
 
       throttleRange = false;
@@ -616,7 +621,9 @@ void main() {
             return;
           }
           smallGetCount++;
-          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          final String? rangeHeader = req.headers.value(
+            HttpHeaders.rangeHeader,
+          );
           if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
             req.response.statusCode = HttpStatus.partialContent;
             req.response.headers.set(
@@ -637,7 +644,9 @@ void main() {
 
         // Scenario 2: Transient 503 on second chunk (start > 0) for first 2 attempts
         if (path == '/retry-503.bin') {
-          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          final String? rangeHeader = req.headers.value(
+            HttpHeaders.rangeHeader,
+          );
           if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
             final List<String> parts = rangeHeader.substring(6).split('-');
             final int start = int.parse(parts[0]);
@@ -677,15 +686,23 @@ void main() {
         // Scenario 3: forceRefresh pause + resumeDownload
         if (path == '/force-refresh.bin') {
           final Uint8List active = serveForceNew ? forceNew512k : forceOld512k;
-          final String etag = serveForceNew ? '"etag-force-new"' : '"etag-force-old"';
-          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          final String etag = serveForceNew
+              ? '"etag-force-new"'
+              : '"etag-force-old"';
+          final String? rangeHeader = req.headers.value(
+            HttpHeaders.rangeHeader,
+          );
           if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
             final List<String> parts = rangeHeader.substring(6).split('-');
             final int start = int.parse(parts[0]);
             final int end = parts[1].isEmpty
                 ? active.length - 1
                 : int.parse(parts[1]).clamp(0, active.length - 1);
-            final Uint8List slice = Uint8List.sublistView(active, start, end + 1);
+            final Uint8List slice = Uint8List.sublistView(
+              active,
+              start,
+              end + 1,
+            );
             req.response.statusCode = HttpStatus.partialContent;
             req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
             req.response.headers.set(HttpHeaders.etagHeader, etag);
@@ -735,7 +752,9 @@ void main() {
 
         // Scenario 4b: Non-zero 416 fallback to plain 200 GET
         if (path == '/range-416-fallback.bin') {
-          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          final String? rangeHeader = req.headers.value(
+            HttpHeaders.rangeHeader,
+          );
           if (rangeHeader != null) {
             req.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
             req.response.headers.set(
@@ -754,7 +773,9 @@ void main() {
 
         // Scenario 4c: PAUSED / CANCELED must NOT fall back to stale cache
         if (path == '/stale-no-fallback.bin') {
-          final String? rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          final String? rangeHeader = req.headers.value(
+            HttpHeaders.rangeHeader,
+          );
           if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
             final List<String> parts = rangeHeader.substring(6).split('-');
             final int start = int.parse(parts[0]);
@@ -836,11 +857,7 @@ void main() {
       serveForceNew = true;
       throttleForceRefresh = true;
       final Future<CacheFetchResult> forcePausedFuture = cache.downloadFile(
-        CacheRequest(
-          url: forceUrl,
-          tag: 'v14_force',
-          forceRefresh: true,
-        ),
+        CacheRequest(url: forceUrl, tag: 'v14_force', forceRefresh: true),
       );
       await Future<void>.delayed(const Duration(milliseconds: 250));
       expect(await cache.pauseDownload(forceUrl), isTrue);
@@ -848,8 +865,8 @@ void main() {
         await forcePausedFuture;
       } catch (_) {}
 
-      final List<CacheIncompleteDownload> forcePartials =
-          await cache.listIncompleteDownloads();
+      final List<CacheIncompleteDownload> forcePartials = await cache
+          .listIncompleteDownloads();
       expect(forcePartials.any((e) => e.url == forceUrl), isTrue);
 
       throttleForceRefresh = false;
@@ -930,8 +947,8 @@ void main() {
         cancelThrew = true;
       }
       expect(cancelThrew, isTrue);
-      final List<CacheIncompleteDownload> afterCancel =
-          await cache.listIncompleteDownloads();
+      final List<CacheIncompleteDownload> afterCancel = await cache
+          .listIncompleteDownloads();
       expect(afterCancel.any((e) => e.url == staleUrl), isFalse);
 
       await server.close(force: true);

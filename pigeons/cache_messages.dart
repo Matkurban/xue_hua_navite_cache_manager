@@ -13,14 +13,12 @@ import 'package:pigeon/pigeon.dart';
     configDirectory: '.',
     dartOut: 'lib/src/pigeon/cache_messages.g.dart',
     dartOptions: DartOptions(),
-    kotlinOut:
-        'android/src/main/kotlin/com/kurban/xue_hua_navite_cache_manager/CacheMessages.g.kt',
+    kotlinOut: 'android/src/main/kotlin/com/kurban/xue_hua_navite_cache_manager/CacheMessages.g.kt',
     kotlinOptions: KotlinOptions(
       package: 'com.kurban.xue_hua_navite_cache_manager',
       useJni: true,
     ),
-    swiftOut:
-        'ios/xue_hua_navite_cache_manager/Sources/xue_hua_navite_cache_manager/CacheMessages.g.swift',
+    swiftOut: 'ios/xue_hua_navite_cache_manager/Sources/xue_hua_navite_cache_manager/CacheMessages.g.swift',
     swiftOptions: SwiftOptions(
       useFfi: true,
       ffiModuleName: 'xue_hua_navite_cache_manager',

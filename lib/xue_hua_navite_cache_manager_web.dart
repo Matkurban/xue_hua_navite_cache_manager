@@ -48,8 +48,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   final Map<String, Future<CacheFetchResult>> _inFlightRequests =
       <String, Future<CacheFetchResult>>{};
 
-  final Map<String, WebPartialMeta> _partialIndex =
-      <String, WebPartialMeta>{};
+  final Map<String, WebPartialMeta> _partialIndex = <String, WebPartialMeta>{};
   final Map<String, Map<int, Uint8List>> _partialMemoryChunks =
       <String, Map<int, Uint8List>>{};
   final Set<String> _hostsWithoutRangeSupport = <String>{};
@@ -191,8 +190,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     } catch (_) {}
 
     try {
-      final String? rawPartial =
-          web.window.localStorage.getItem(_partialStorageKey);
+      final String? rawPartial = web.window.localStorage.getItem(
+        _partialStorageKey,
+      );
       if (rawPartial != null && rawPartial.isNotEmpty) {
         final Object? decoded = jsonDecode(rawPartial);
         if (decoded is Map) {
@@ -320,8 +320,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     _partialMemoryChunks.putIfAbsent(key, () => <int, Uint8List>{})[index] =
         bytes;
     try {
-      final web.Cache cache =
-          await web.window.caches.open(_partialBucketName).toDart;
+      final web.Cache cache = await web.window.caches
+          .open(_partialBucketName)
+          .toDart;
       final web.Blob blob = web.Blob(
         <JSAny>[bytes.toJS].toJS,
         web.BlobPropertyBag(type: 'application/octet-stream'),
@@ -331,15 +332,12 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
         web.ResponseInit(
           status: 200,
           headers:
-              (<String, String>{
-                    'Content-Type': 'application/octet-stream',
-                  }).jsify()
+              (<String, String>{'Content-Type': 'application/octet-stream'})
+                      .jsify()
                   as web.HeadersInit,
         ),
       );
-      await cache
-          .put(_partialChunkCacheUrl(key, index).toJS, response)
-          .toDart;
+      await cache.put(_partialChunkCacheUrl(key, index).toJS, response).toDart;
     } catch (_) {}
   }
 
@@ -357,8 +355,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     final Uint8List? mem = _partialMemoryChunks[key]?[index];
     if (mem != null) return mem;
     try {
-      final web.Cache cache =
-          await web.window.caches.open(_partialBucketName).toDart;
+      final web.Cache cache = await web.window.caches
+          .open(_partialBucketName)
+          .toDart;
       final web.Response? response = await cache
           .match(_partialChunkCacheUrl(key, index).toJS)
           .toDart;
@@ -385,8 +384,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     _flushPartialIndexToStorage();
     if (meta != null) {
       try {
-        final web.Cache cache =
-            await web.window.caches.open(_partialBucketName).toDart;
+        final web.Cache cache = await web.window.caches
+            .open(_partialBucketName)
+            .toDart;
         for (final WebChunkMeta chunk in meta.chunks) {
           await cache
               .delete(_partialChunkCacheUrl(key, chunk.index).toJS)
@@ -406,7 +406,8 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     final int now = DateTime.now().millisecondsSinceEpoch;
     final int ttlMs = _config.incompleteDownloadTtlSeconds * 1000;
     final List<String> expiredKeys = <String>[];
-    for (final MapEntry<String, WebPartialMeta> entry in _partialIndex.entries) {
+    for (final MapEntry<String, WebPartialMeta> entry
+        in _partialIndex.entries) {
       if (_activeControls.containsKey(entry.key) ||
           _inFlightRequests.containsKey(entry.key)) {
         continue;
@@ -414,8 +415,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       final WebPartialMeta meta = entry.value;
       final bool expiredByExpiresAt =
           meta.expiresAtMs > 0 && now > meta.expiresAtMs;
-      final bool expiredByTtl =
-          ttlMs >= 0 && (now - meta.updatedAtMs) > ttlMs;
+      final bool expiredByTtl = ttlMs >= 0 && (now - meta.updatedAtMs) > ttlMs;
       if (expiredByExpiresAt || expiredByTtl) {
         expiredKeys.add(entry.key);
       }
@@ -442,8 +442,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   ) async {
     _memoryBlobs[key] = bytes;
     try {
-      final web.Cache cache =
-          await web.window.caches.open(_config.cacheSubdirectory).toDart;
+      final web.Cache cache = await web.window.caches
+          .open(_config.cacheSubdirectory)
+          .toDart;
       final web.Blob blob = web.Blob(
         <JSAny>[bytes.toJS].toJS,
         web.BlobPropertyBag(type: mimeType),
@@ -487,8 +488,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       return mem;
     }
     try {
-      final web.Cache cache =
-          await web.window.caches.open(_config.cacheSubdirectory).toDart;
+      final web.Cache cache = await web.window.caches
+          .open(_config.cacheSubdirectory)
+          .toDart;
       final web.Response? response = await cache
           .match(_browserCacheUrl(key).toJS)
           .toDart;
@@ -522,8 +524,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       } catch (_) {}
     }
     try {
-      final web.Cache cache =
-          await web.window.caches.open(_config.cacheSubdirectory).toDart;
+      final web.Cache cache = await web.window.caches
+          .open(_config.cacheSubdirectory)
+          .toDart;
       await cache.delete(_browserCacheUrl(key).toJS).toDart;
     } catch (_) {}
   }
@@ -1031,8 +1034,8 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       }
 
       if (status == 200) {
-        final Uint8List bytes =
-            (await response.arrayBuffer().toDart).toDart.asUint8List();
+        final Uint8List bytes = (await response.arrayBuffer().toDart).toDart
+            .asUint8List();
         if (control.isAborted) {
           throw StateError(control.canceled ? 'CANCELED' : 'PAUSED');
         }
@@ -1072,8 +1075,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
           );
         }
 
-        final Uint8List firstBytes =
-            (await response.arrayBuffer().toDart).toDart.asUint8List();
+        final Uint8List firstBytes = (await response.arrayBuffer().toDart)
+            .toDart
+            .asUint8List();
         if (control.isAborted) {
           throw StateError(control.canceled ? 'CANCELED' : 'PAUSED');
         }
@@ -1188,8 +1192,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     required int threads,
     required bool isResumed,
   }) async {
-    final List<WebChunkMeta> pending =
-        meta.chunks.where((c) => !c.completed).toList();
+    final List<WebChunkMeta> pending = meta.chunks
+        .where((c) => !c.completed)
+        .toList();
     int bytesReceived = meta.downloadedBytes;
     int completedCount = meta.completedChunks;
     final int totalChunks = meta.chunks.length;
@@ -1248,7 +1253,8 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
             completedCount++;
             final int now = DateTime.now().millisecondsSinceEpoch;
             meta.updatedAtMs = now;
-            meta.expiresAtMs = now + _config.incompleteDownloadTtlSeconds * 1000;
+            meta.expiresAtMs =
+                now + _config.incompleteDownloadTtlSeconds * 1000;
             _flushPartialIndexToStorage();
             emitProgress();
           }
@@ -1404,8 +1410,8 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
               respLastModified != meta.lastModified) {
             throw const WebRemoteMutationException('Last-Modified changed');
           }
-          final Uint8List bytes =
-              (await response.arrayBuffer().toDart).toDart.asUint8List();
+          final Uint8List bytes = (await response.arrayBuffer().toDart).toDart
+              .asUint8List();
           if (control.isAborted) return;
           if (bytes.length != chunk.length) {
             throw PlatformException(
@@ -1563,8 +1569,8 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
         );
       }
 
-      final Uint8List bytes =
-          (await response.arrayBuffer().toDart).toDart.asUint8List();
+      final Uint8List bytes = (await response.arrayBuffer().toDart).toDart
+          .asUint8List();
       if (control.isAborted) {
         throw StateError(control.canceled ? 'CANCELED' : 'PAUSED');
       }
@@ -1910,8 +1916,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   Future<List<CacheIncompleteDownload>> listIncompleteDownloads() async {
     _ensureInitialized();
     await _purgeExpiredPartials();
-    final List<CacheIncompleteDownload> list =
-        _partialIndex.values.map((m) => m.toPublic()).toList();
+    final List<CacheIncompleteDownload> list = _partialIndex.values
+        .map((m) => m.toPublic())
+        .toList();
     list.sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
     return list;
   }
@@ -2144,8 +2151,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     int? ttlSeconds,
     bool pinned = false,
   }) async {
-    final web.Response response =
-        await web.window.fetch(sourceFilePath.toJS).toDart;
+    final web.Response response = await web.window
+        .fetch(sourceFilePath.toJS)
+        .toDart;
     final int status = response.status;
     if (status < 200 || status >= 300) {
       throw PlatformException(
@@ -2493,8 +2501,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       supportsConditionalHttpRevalidation: true,
       supportsNativeCryptoHash: true,
       supportsLowDiskSpaceNotifications: false,
-      storageMechanism:
-          'Browser CacheStorage API (window.caches) + Concurrent Range Fetch + Partial Bucket Checkpoints + Object URLs',
+      storageMechanism: 'Browser CacheStorage API (window.caches) + Concurrent Range Fetch + Partial Bucket Checkpoints + Object URLs',
       defaultCacheRootPath: 'CacheStorage://${_config.cacheSubdirectory}',
       supportsChunkedDownload: true,
       supportsResumableDownload: true,

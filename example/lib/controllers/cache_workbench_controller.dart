@@ -67,9 +67,7 @@ class CacheWorkbenchController {
     const <CacheEntry>[],
   );
   final Signal<List<CacheIncompleteDownload>> incompleteDownloads =
-      signal<List<CacheIncompleteDownload>>(
-        const <CacheIncompleteDownload>[],
-      );
+      signal<List<CacheIncompleteDownload>>(const <CacheIncompleteDownload>[]);
   final Signal<String?> selectedTagFilter = signal<String?>(null);
   final Signal<CacheProgressEvent?> latestProgress =
       signal<CacheProgressEvent?>(null);
@@ -222,8 +220,8 @@ class CacheWorkbenchController {
         tag: selectedTagFilter.value,
         includeExpired: true,
       );
-      final List<CacheIncompleteDownload> latestIncomplete =
-          await _cache.listIncompleteDownloads();
+      final List<CacheIncompleteDownload> latestIncomplete = await _cache
+          .listIncompleteDownloads();
       if (_isDisposed) return;
       batch(() {
         capabilities.value = caps;
@@ -236,7 +234,10 @@ class CacheWorkbenchController {
     }
   }
 
-  CacheRequest _buildCurrentRequest({String? overrideUrl, String? overrideKey}) {
+  CacheRequest _buildCurrentRequest({
+    String? overrideUrl,
+    String? overrideKey,
+  }) {
     final String url = (overrideUrl ?? urlController.text).trim();
     final String customKey = (overrideKey ?? customKeyController.text).trim();
     return CacheRequest(

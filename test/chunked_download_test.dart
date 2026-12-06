@@ -1,8 +1,13 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:xue_hua_navite_cache_manager/src/cache_backend.dart';
 import 'package:xue_hua_navite_cache_manager/src/pigeon/cache_messages.g.dart';
 import 'package:xue_hua_navite_cache_manager/src/pigeon_cache_backend.dart';
+import 'package:xue_hua_navite_cache_manager/src/widgets/image_file_loader_io.dart';
 import 'package:xue_hua_navite_cache_manager/xue_hua_navite_cache_manager.dart';
 
 class _CapturingCacheBackend implements CacheBackend {
@@ -803,6 +808,116 @@ void main() {
         expect(a == b, isFalse);
         expect(a.hashCode == b.hashCode, isFalse);
       });
+      testWidgets(
+        'CachedNetworkImage imageBuilder CircleAvatar(radius: 24) keeps 48x48 size',
+        (WidgetTester tester) async {
+          PaintingBinding.instance.imageCache.clear();
+          final _ImageTestBackend fakeBackend = _ImageTestBackend();
+          CacheBackend.instance = fakeBackend;
+
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Center(
+                child: CachedNetworkImage(
+                  imageUrl: 'https://example.com/avatar_circle.png',
+                  imageBuilder: (
+                    BuildContext context,
+                    ImageProvider provider,
+                  ) => CircleAvatar(radius: 24, backgroundImage: provider),
+                ),
+              ),
+            ),
+          );
+          await _pumpImageDecode(tester);
+
+          expect(
+            tester.getSize(find.byType(CircleAvatar)),
+            const Size(48.0, 48.0),
+          );
+          PaintingBinding.instance.imageCache.clear();
+        },
+      );
+
+      testWidgets(
+        'CachedNetworkImage gaplessPlayback preserves previous frame when switching URL',
+        (WidgetTester tester) async {
+          PaintingBinding.instance.imageCache.clear();
+          const String urlA = 'https://example.com/gapless_a.png';
+          const String urlB = 'https://example.com/gapless_b.png';
+          final Completer<CacheFetchResult> slowUrlB =
+              Completer<CacheFetchResult>();
+          final _ImageTestBackend fakeBackend = _ImageTestBackend(
+            pendingByUrl: <String, Completer<CacheFetchResult>>{urlB: slowUrlB},
+          );
+          CacheBackend.instance = fakeBackend;
+
+          await tester.pumpWidget(
+            const MaterialApp(
+              home: Center(
+                child: CachedNetworkImage(
+                  imageUrl: urlA,
+                  gaplessPlayback: true,
+                  placeholder: _loadingPlaceholder,
+                ),
+              ),
+            ),
+          );
+          await _pumpImageDecode(tester);
+          expect(find.text('LOADING_PLACEHOLDER'), findsNothing);
+
+          await tester.pumpWidget(
+            const MaterialApp(
+              home: Center(
+                child: CachedNetworkImage(
+                  imageUrl: urlB,
+                  gaplessPlayback: true,
+                  placeholder: _loadingPlaceholder,
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(find.text('LOADING_PLACEHOLDER'), findsNothing);
+
+          slowUrlB.complete(fakeBackend.makeResult(urlB));
+          await _pumpImageDecode(tester);
+          PaintingBinding.instance.imageCache.clear();
+        },
+      );
+
+      test('decodeImageBytes preserves aspect ratio with maxWidth/maxHeight and never upscales', () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        ui.TargetImageSize Function(int, int)? capturedGetTargetSize;
+
+        Future<ui.Codec> fakeDecode(
+          ui.ImmutableBuffer buffer, {
+          ui.TargetImageSize Function(int, int)? getTargetSize,
+        }) async {
+          capturedGetTargetSize = getTargetSize;
+          buffer.dispose();
+          return ui.instantiateImageCodec(_kTransparent1x1Png);
+        }
+
+        final ui.Codec codec = await decodeImageBytes(
+          Uint8List.fromList(<int>[1, 2, 3, 4]),
+          fakeDecode,
+          maxWidth: 400,
+          maxHeight: 400,
+        );
+        codec.dispose();
+
+        expect(capturedGetTargetSize, isNotNull);
+        final ui.TargetImageSize downsampled = capturedGetTargetSize!(
+          1600,
+          900,
+        );
+        expect(downsampled.width, 400);
+        expect(downsampled.height, 225);
+
+        final ui.TargetImageSize small = capturedGetTargetSize!(100, 80);
+        expect(small.width, isNull);
+        expect(small.height, isNull);
+      });
     },
   );
 }
@@ -819,4 +934,130 @@ class _DelayedStopBackend extends _CapturingCacheBackend {
     }
     return super.downloadFile(request);
   }
+}
+
+Future<void> _pumpImageDecode(WidgetTester tester) async {
+  await tester.pump();
+  for (int i = 0; i < 10; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 30)),
+    );
+    await tester.pump(const Duration(milliseconds: 30));
+  }
+  await tester.pumpAndSettle();
+}
+
+Widget _loadingPlaceholder(BuildContext context, String url) =>
+    const Text('LOADING_PLACEHOLDER');
+
+final Uint8List _kTransparent1x1Png = Uint8List.fromList(<int>[
+  0x89,
+  0x50,
+  0x4E,
+  0x47,
+  0x0D,
+  0x0A,
+  0x1A,
+  0x0A,
+  0x00,
+  0x00,
+  0x00,
+  0x0D,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x06,
+  0x00,
+  0x00,
+  0x00,
+  0x1F,
+  0x15,
+  0xC4,
+  0x89,
+  0x00,
+  0x00,
+  0x00,
+  0x0A,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x78,
+  0x9C,
+  0x63,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x05,
+  0x00,
+  0x01,
+  0x0D,
+  0x0A,
+  0x2D,
+  0xB4,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4E,
+  0x44,
+  0xAE,
+  0x42,
+  0x60,
+  0x82,
+]);
+
+class _ImageTestBackend extends _CapturingCacheBackend {
+  _ImageTestBackend({Map<String, Completer<CacheFetchResult>>? pendingByUrl})
+    : _pendingByUrl =
+          pendingByUrl ?? const <String, Completer<CacheFetchResult>>{};
+
+  final Map<String, Completer<CacheFetchResult>> _pendingByUrl;
+
+  CacheFetchResult makeResult(String url) {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    return CacheFetchResult(
+      entry: CacheEntry(
+        key: url,
+        url: url,
+        filePath: '',
+        sizeBytes: _kTransparent1x1Png.length,
+        createdAtMs: now,
+        lastAccessedAtMs: now,
+        expiresAtMs: now + 3600 * 1000,
+        hitCount: 1,
+      ),
+      source: CacheResultSource.networkDownload,
+      httpStatusCode: 200,
+      elapsedMs: 5,
+    );
+  }
+
+  @override
+  Future<CacheFetchResult> downloadFile(CacheRequest request) async {
+    final Completer<CacheFetchResult>? pending = _pendingByUrl[request.url];
+    if (pending != null) {
+      return pending.future;
+    }
+    return makeResult(request.url);
+  }
+
+  @override
+  Future<Uint8List?> readCacheBytes(
+    String keyOrUrl, {
+    bool ignoreExpired = true,
+  }) async => _kTransparent1x1Png;
 }

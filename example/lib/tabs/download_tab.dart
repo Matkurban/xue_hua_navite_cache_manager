@@ -240,9 +240,13 @@ class DownloadTab extends StatelessWidget {
                                   FilledButton.tonalIcon(
                                     onPressed: controller.isBusy.value
                                         ? null
-                                        : () => controller
-                                              .handleResumeDownload(item),
-                                    icon: const Icon(Icons.play_arrow, size: 16),
+                                        : () => controller.handleResumeDownload(
+                                            item,
+                                          ),
+                                    icon: const Icon(
+                                      Icons.play_arrow,
+                                      size: 16,
+                                    ),
                                     label: const Text('Resume'),
                                   ),
                                 ],

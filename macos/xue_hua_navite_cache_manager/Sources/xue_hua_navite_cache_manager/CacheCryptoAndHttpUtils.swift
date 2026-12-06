@@ -2,11 +2,63 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// macOS 端流式加密哈希、HTTP 头解析、POSIX `pwrite` 随机写盘与分片规划工具集。
+/// macOS 端流式加密哈希、安全文件名净化、HTTP 头解析、POSIX `pwrite` 随机写盘与分片规划工具集。
 ///
-/// Streaming CryptoKit hashing, HTTP header parsing, POSIX `pwrite` positional disk I/O,
-/// and chunk planning utilities for macOS.
+/// Streaming CryptoKit hashing, safe disk filename sanitization, HTTP header parsing,
+/// POSIX `pwrite` positional disk I/O, and chunk planning utilities for macOS.
 internal enum CacheCryptoAndHttpUtils {
+  static let defaultCacheSubdirectory = "xue_hua_network_cache"
+
+  private static let reservedWindowsNames: Set<String> = [
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+  ]
+
+  /// 将逻辑缓存键映射为安全的磁盘文件名主干（防止路径穿越、保留设备名与索引文件名冲突）。
+  ///
+  /// Maps a logical cache `key` to a filesystem-safe stem preventing path traversal,
+  /// reserved Windows device names, and index filename collisions.
+  static func safeFileStem(_ key: String) -> String {
+    let isSafeFormat = !key.isEmpty &&
+      key.count <= 120 &&
+      key.unicodeScalars.allSatisfy { scalar in
+        let v = scalar.value
+        return (v >= 48 && v <= 57) || // 0-9
+          (v >= 65 && v <= 90) || // A-Z
+          (v >= 97 && v <= 122) || // a-z
+          v == 95 || // _
+          v == 45 // -
+      }
+    if isSafeFormat &&
+      key.caseInsensitiveCompare("cache_index_v1") != .orderedSame &&
+      !reservedWindowsNames.contains(key.uppercased())
+    {
+      return key
+    }
+    return "k_" + computeHash(data: Data(key.utf8), algorithm: "sha256")
+  }
+
+  /// 校验并净化缓存子目录名称，拒绝 `..`、绝对路径、盘符、分隔符与控制字符。
+  ///
+  /// Validates and sanitizes `raw` cache subdirectory name, falling back to default when invalid.
+  static func sanitizeCacheSubdirectory(_ raw: String?) -> String {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !trimmed.isEmpty,
+          trimmed != ".",
+          !trimmed.contains("..")
+    else {
+      return defaultCacheSubdirectory
+    }
+    for scalar in trimmed.unicodeScalars {
+      let v = scalar.value
+      if v == 47 || v == 92 || v == 58 || v < 0x20 || v == 0x7F {
+        return defaultCacheSubdirectory
+      }
+    }
+    return trimmed
+  }
+
   /// 计算内存数据的 MD5 或 SHA-256 小写十六进制摘要 / Computes MD5 or SHA-256 hex digest of `data`.
   static func computeHash(data: Data, algorithm: String) -> String {
     if algorithm.lowercased() == "md5" {
@@ -18,46 +70,87 @@ internal enum CacheCryptoAndHttpUtils {
     }
   }
 
-  /// 以 64 KB 分块流式计算文件 MD5 或 SHA-256 哈希，彻底避免大文件 OOM。
+  /// 以 POSIX `open`/`read` 复用 64 KB 缓冲流式计算文件 MD5 或 SHA-256 哈希，避免 OOM 与废弃 API。
   ///
-  /// Computes MD5 or SHA-256 file hash in streaming 64 KB chunks to prevent OOM on large files.
+  /// Computes MD5 or SHA-256 file hash via POSIX `open`/`read` with a reusable 64 KB buffer.
   static func computeFileHashStreaming(fileURL: URL, algorithm: String) -> String {
-    guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
-      return ""
-    }
-    defer { try? handle.close() }
-    let chunkSize = 64 * 1024
+    let fd = Darwin.open(fileURL.path, O_RDONLY)
+    guard fd >= 0 else { return "" }
+    defer { Darwin.close(fd) }
+
+    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
     if algorithm.lowercased() == "md5" {
       var hasher = Insecure.MD5()
       while true {
-        let data = handle.readData(ofLength: chunkSize)
-        if data.isEmpty { break }
-        hasher.update(data: data)
+        let n = buffer.withUnsafeMutableBytes { rawBuf in
+          Darwin.read(fd, rawBuf.baseAddress, rawBuf.count)
+        }
+        if n > 0 {
+          buffer.withUnsafeBytes { rawBuf in
+            if let base = rawBuf.baseAddress {
+              hasher.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: n))
+            }
+          }
+        } else if n == 0 {
+          break
+        } else if errno == EINTR {
+          continue
+        } else {
+          return ""
+        }
       }
       return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     } else {
       var hasher = SHA256()
       while true {
-        let data = handle.readData(ofLength: chunkSize)
-        if data.isEmpty { break }
-        hasher.update(data: data)
+        let n = buffer.withUnsafeMutableBytes { rawBuf in
+          Darwin.read(fd, rawBuf.baseAddress, rawBuf.count)
+        }
+        if n > 0 {
+          buffer.withUnsafeBytes { rawBuf in
+            if let base = rawBuf.baseAddress {
+              hasher.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: n))
+            }
+          }
+        } else if n == 0 {
+          break
+        } else if errno == EINTR {
+          continue
+        } else {
+          return ""
+        }
       }
       return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
   }
 
-  /// 推断缓存文件扩展名 / Infers the cached file extension from explicit override, URL, or MIME type.
+  /// 推断缓存文件扩展名（显式扩展名严格校验 `[a-z0-9]{1,16}`）。
+  ///
+  /// Infers the cached file extension from a validated explicit override (`[a-z0-9]{1,16}`),
+  /// URL path, or MIME type.
   static func inferExtension(url: String, mimeType: String?, explicitExtension: String?) -> String {
-    if let ext = explicitExtension?
+    if let raw = explicitExtension?
       .trimmingCharacters(in: .whitespacesAndNewlines)
-      .trimmingCharacters(in: CharacterSet(charactersIn: ".")),
-      !ext.isEmpty
+      .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+      .lowercased(),
+      !raw.isEmpty,
+      raw.count <= 16,
+      raw.unicodeScalars.allSatisfy({ s in
+        let v = s.value
+        return (v >= 97 && v <= 122) || (v >= 48 && v <= 57)
+      })
     {
-      return ext.lowercased()
+      return raw
     }
     if let parsed = URL(string: url) {
       let pathExt = parsed.pathExtension.lowercased()
-      if !pathExt.isEmpty && pathExt.count <= 8 {
+      if !pathExt.isEmpty &&
+        pathExt.count <= 8 &&
+        pathExt.unicodeScalars.allSatisfy({ s in
+          let v = s.value
+          return (v >= 97 && v <= 122) || (v >= 48 && v <= 57)
+        })
+      {
         return pathExt
       }
     }
@@ -81,10 +174,12 @@ internal enum CacheCryptoAndHttpUtils {
     }
   }
 
-  /// 解析 `Cache-Control` 中的 `max-age` 秒数 / Parses `max-age` seconds from `Cache-Control`.
+  /// 解析 `Cache-Control` 中的 `max-age` 秒数（忽略 `s-maxage`，大小写不敏感）。
+  ///
+  /// Parses `max-age` seconds from `Cache-Control` (case-insensitive, ignoring `s-maxage`).
   static func parseMaxAgeSeconds(_ cacheControl: String?) -> Int64? {
     guard let cc = cacheControl else { return nil }
-    let pattern = "max-age=(\\d+)"
+    let pattern = "(?:^|[,\\s])max-age\\s*=\\s*(\\d+)"
     guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else {
       return nil
     }
@@ -99,7 +194,9 @@ internal enum CacheCryptoAndHttpUtils {
     return nil
   }
 
-  /// 解析 HTTP `Content-Range: bytes start-end/total` / Parses HTTP `Content-Range`.
+  /// 解析 HTTP `Content-Range: bytes start-end/total` 并校验 `0 <= start <= end < total`。
+  ///
+  /// Parses HTTP `Content-Range` and validates `0 <= start <= end < total`.
   static func parseContentRange(_ header: String?) -> (start: Int64, end: Int64, total: Int64)? {
     guard let header, !header.isEmpty else { return nil }
     let pattern = "bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)"
@@ -117,7 +214,7 @@ internal enum CacheCryptoAndHttpUtils {
     guard let start = Int64(ns.substring(with: m.range(at: 1))),
           let end = Int64(ns.substring(with: m.range(at: 2))),
           let total = Int64(totalRaw),
-          total > 0, end >= start else { return nil }
+          total > 0, start >= 0, end >= start, end < total else { return nil }
     return (start, end, total)
   }
 
@@ -140,9 +237,9 @@ internal enum CacheCryptoAndHttpUtils {
       status == 502 || status == 503 || status == 504
   }
 
-  /// 使用 POSIX `pwrite` 将整段字节流原子写入指定文件偏移（处理 `EINTR` 与短写）。
+  /// 使用 POSIX `pwrite` 将整段字节流原子写入指定文件偏移（仅 `n < 0 && errno == EINTR` 重试，`n == 0` 立即失败）。
   ///
-  /// Writes all bytes of `data` at `offset` using POSIX `pwrite`, handling `EINTR` and short writes.
+  /// Writes all bytes of `data` at `offset` using POSIX `pwrite`, retrying only on `n < 0 && errno == EINTR`.
   static func pwriteAll(fd: Int32, data: Data, offset: Int64) -> Bool {
     return data.withUnsafeBytes { rawBuf in
       guard let basePtr = rawBuf.baseAddress else { return true }
@@ -151,8 +248,11 @@ internal enum CacheCryptoAndHttpUtils {
       while writtenTotal < total {
         let ptr = basePtr.advanced(by: writtenTotal)
         let n = Darwin.pwrite(fd, ptr, total - writtenTotal, off_t(offset + Int64(writtenTotal)))
-        if n <= 0 {
+        if n < 0 {
           if errno == EINTR { continue }
+          return false
+        }
+        if n == 0 {
           return false
         }
         writtenTotal += n

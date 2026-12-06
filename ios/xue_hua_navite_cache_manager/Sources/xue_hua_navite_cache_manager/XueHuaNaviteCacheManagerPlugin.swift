@@ -1,3 +1,4 @@
+import Darwin
 import Flutter
 import Foundation
 import UIKit
@@ -18,6 +19,7 @@ public class XueHuaNaviteCacheManagerPlugin:
   CacheHostApi,
   @unchecked Sendable
 {
+  private let registrarLock = NSLock()
   private weak var registrar: FlutterPluginRegistrar?
   private let queue = DispatchQueue(
     label: "com.kurban.xue_hua_navite_cache_manager.queue",
@@ -68,6 +70,7 @@ public class XueHuaNaviteCacheManagerPlugin:
   }
 
   deinit {
+    downloadEngine?.shutdown()
     progressTask?.cancel()
     progressContinuation?.finish()
   }
@@ -80,9 +83,19 @@ public class XueHuaNaviteCacheManagerPlugin:
 
   public func detachFromEngine(for registrar: FlutterPluginRegistrar) {
     CacheHostApiSetup.unregister(api: self, registrar: registrar)
+    registrarLock.lock()
+    self.registrar = nil
+    registrarLock.unlock()
+    downloadEngine.shutdown()
+    storage.flushIndexNow()
     progressTask?.cancel()
     progressContinuation?.finish()
-    self.registrar = nil
+  }
+
+  private func currentRegistrar() -> FlutterPluginRegistrar? {
+    registrarLock.lock()
+    defer { registrarLock.unlock() }
+    return registrar
   }
 
   private func startProgressConsumer() {
@@ -94,7 +107,7 @@ public class XueHuaNaviteCacheManagerPlugin:
     self.progressTask = Task.detached(priority: .utility) { [weak self] in
       for await event in stream {
         if Task.isCancelled { break }
-        guard let self, let registrar = self.registrar,
+        guard let self, let registrar = self.currentRegistrar(),
               let flutterApi = CacheProgressFlutterApiRegistrar.getInstance(registrar: registrar)
         else {
           continue
@@ -150,7 +163,10 @@ public class XueHuaNaviteCacheManagerPlugin:
           maxConnections: result.maxTotalDownloadConnections
         )
         if result.subdirectoryChanged {
-          self.storage.reloadIndexForDirectoryChange(previousSubdirectory: result.previousSubdirectory)
+          self.storage.reloadIndexForDirectoryChange(
+            previousSubdirectory: result.previousSubdirectory,
+            nextSubdirectory: result.currentSubdirectory
+          )
         }
         if result.autoTrimOnWrite {
           self.storage.enforceConfiguredQuota()
@@ -189,8 +205,7 @@ public class XueHuaNaviteCacheManagerPlugin:
   func cancelDownload(keyOrUrl: String, deletePartial: Bool) throws -> Bool {
     return downloadEngine.cancelDownload(
       keyOrUrl: keyOrUrl,
-      deletePartial: deletePartial,
-      cleanupQueue: queue
+      deletePartial: deletePartial
     )
   }
 
@@ -296,7 +311,8 @@ public class XueHuaNaviteCacheManagerPlugin:
           mimeType: resolvedMime,
           explicitExtension: fileExtension
         )
-        let destURL = self.storage.getCacheRootURL().appendingPathComponent("\(trimmedKey).\(ext)")
+        let stem = CacheCryptoAndHttpUtils.safeFileStem(trimmedKey)
+        let destURL = self.storage.getCacheRootURL().appendingPathComponent("\(stem).\(ext)")
         do {
           try data.write(to: destURL, options: .atomic)
           let checksum = CacheCryptoAndHttpUtils.computeHash(data: data, algorithm: "sha256")
@@ -343,7 +359,11 @@ public class XueHuaNaviteCacheManagerPlugin:
         self.storage.ensureIndexLoaded()
         let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let sourcePath = sourceFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty, FileManager.default.fileExists(atPath: sourcePath) else {
+        var isDir: ObjCBool = false
+        guard !trimmedKey.isEmpty,
+              FileManager.default.fileExists(atPath: sourcePath, isDirectory: &isDir),
+              !isDir.boolValue
+        else {
           continuation.resume(
             throwing: PigeonError(code: "INVALID_SOURCE", message: "Source file does not exist", details: nil)
           )
@@ -358,19 +378,35 @@ public class XueHuaNaviteCacheManagerPlugin:
           mimeType: resolvedMime,
           explicitExtension: resolvedExt
         )
-        let destURL = self.storage.getCacheRootURL().appendingPathComponent("\(trimmedKey).\(ext)")
+        let stem = CacheCryptoAndHttpUtils.safeFileStem(trimmedKey)
+        let rootURL = self.storage.getCacheRootURL()
+        let sourceURL = URL(fileURLWithPath: sourcePath)
+        let destURL = rootURL.appendingPathComponent("\(stem).\(ext)")
+        let sameFile = sourceURL.standardizedFileURL == destURL.standardizedFileURL
+        var tmpURL: URL?
         do {
-          if FileManager.default.fileExists(atPath: destURL.path) {
-            try FileManager.default.removeItem(at: destURL)
+          let checksum: String
+          if sameFile {
+            checksum = CacheCryptoAndHttpUtils.computeFileHashStreaming(
+              fileURL: destURL,
+              algorithm: "sha256"
+            )
+          } else {
+            let candidateTmp = rootURL.appendingPathComponent("\(stem).\(UUID().uuidString).tmp")
+            tmpURL = candidateTmp
+            try FileManager.default.copyItem(at: sourceURL, to: candidateTmp)
+            checksum = CacheCryptoAndHttpUtils.computeFileHashStreaming(
+              fileURL: candidateTmp,
+              algorithm: "sha256"
+            )
+            if Darwin.rename(candidateTmp.path, destURL.path) != 0 {
+              throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            tmpURL = nil
           }
-          try FileManager.default.copyItem(at: URL(fileURLWithPath: sourcePath), to: destURL)
           let size =
             (try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? NSNumber)?
             .int64Value ?? 0
-          let checksum = CacheCryptoAndHttpUtils.computeFileHashStreaming(
-            fileURL: destURL,
-            algorithm: "sha256"
-          )
           let now = Int64(Date().timeIntervalSince1970 * 1000)
           let record = CacheRecord(
             key: trimmedKey,
@@ -391,6 +427,9 @@ public class XueHuaNaviteCacheManagerPlugin:
           )
           continuation.resume(returning: self.storage.putRecord(record, immediatePersist: false))
         } catch {
+          if let tmpURL {
+            try? FileManager.default.removeItem(at: tmpURL)
+          }
           continuation.resume(
             throwing: PigeonError(code: "PUT_FILE_FAILED", message: error.localizedDescription, details: nil)
           )

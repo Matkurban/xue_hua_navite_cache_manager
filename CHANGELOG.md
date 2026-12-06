@@ -1,3 +1,22 @@
+## 1.4.1
+
+* **Cross-Platform Security & Disk Filename Hardening (All 5 Native Platforms)**:
+  * Unified safe disk filename mapping (`safeFileStem` / `SafeFileStem`) across Android, iOS, macOS, Windows, and Linux: keys matching `^[A-Za-z0-9_-]{1,120}$` (excluding `cache_index_v1` and Windows reserved device names `CON`/`PRN`/`AUX`/`NUL`/`COM1`–`COM9`/`LPT1`–`LPT9`) keep identical on-disk names for 100% `1.4.0` cache compatibility, while all other keys are hashed to `k_<sha256>` to prevent path traversal and reserved-name collisions.
+  * Strictly validated `explicitExtension` (`^[a-z0-9]{1,16}$`), sanitized `cacheSubdirectory` (rejecting `..`, path separators, `:`, and control characters with safe fallback to `xue_hua_network_cache`), tightened `Content-Range` (`end < total`) and `Cache-Control: max-age` boundary parsing, and excluded `CHECKSUM_MISMATCH` from `fallbackToCacheOnError` stale fallbacks across all 6 platforms.
+* **Dart Core & Widgets**:
+  * Fixed immediate resume/retry after `pauseDownload` or `cancelDownload` coalescing onto a stopping in-flight `Future` by awaiting prior stopping transfers before launching a fresh request.
+  * Fixed `CachedNetworkImage` `gaplessPlayback: true` flickering/fading when switching images, relaxed tight `imageBuilder` constraints for unbounded parents via `SizedBox` + `LimitedBox`, added `cacheManager` and `forceRefresh` to `CachedNetworkImageProvider` equality/hashCode with live `ImageCache` eviction on `forceRefresh`, and fixed aspect-ratio preservation without upscaling in `image_file_loader_io.dart`.
+* **Web**:
+  * Fixed `WebAsyncSemaphore` permit leaks and slow abort wakeups by adding `isAborted` / stop listeners, guarded `configure()` subdirectory switching, purged ghost HTTP 304 entries, persisted logical `web-cache://` paths instead of ephemeral `blob:` URLs, validated HTTP 2xx in `putFile`, percent-encoded synthetic `CacheStorage` keys, and fixed stopping-flight deduplication races.
+* **Android (Kotlin)**:
+  * Fixed `ConnectionPermitLimiter` leak paths and added `shouldStop` sibling-abort predicates; added a 5-hop manual redirect handler stripping `Authorization`/`Cookie` cross-origin and enforcing `Accept-Encoding: identity`; tightened 206 `Content-Range`/`Content-Encoding`/validator checks and single-stream truncation detection; serialized index/partial metadata writes with unique temp files; purged ghost 304 records; clamped `Long` to `Int` config values; and hardened `putBytes`/`putFile` atomic commits and shutdown ordering.
+* **iOS & macOS (Swift)**:
+  * Fixed iOS Simulator double permit release and double continuation resume via once-only `SimulatorSettlement`; guarded async continuations with `NSLock`; fixed `pwriteAll` `n < 0` vs `n == 0` error handling and `DISK_WRITE_ERROR` propagation; broke `URLSession` retain cycles in `shutdown()` (and verified macOS `FlutterAppLifecycleDelegate` termination hook); prioritized non-2xx `HTTP_ERROR` over `-999`; enforced POSIX `Darwin.rename` atomic commits, streaming POSIX file hashing, strict 206 validation, and stopping-flight re-scheduling.
+* **Windows (C++)**:
+  * Fixed plugin teardown UAF ordering (`CacheHostApi::SetUp(..., nullptr)` and `dispatch->alive = false` before worker/engine/dispatcher teardown); added RAII `ScopedConnectionPermit` and `WorkerJoinGuard`; serialized index and partial metadata writes with unique temp files; hardened WinHTTP status-code verification, `Accept-Encoding: identity` enforcement, strict 206 validation, and single-stream truncation checks; purged ghost 304 records; and queued stopping-flight resumes.
+* **Linux (C++)**:
+  * Fixed cross-thread `GObject` UAF via `MainThreadObjectRef` and `GTask` leaks via `GAsyncReadyCallback` (`*_on_progress_finish`); hardened `curl` invocation (`-g`, `--proto =http,https`, `--proto-redir =http,https`, `--speed-limit 1 --speed-time`, `--`) and unregistered child PIDs before `waitpid` with `kill()` under `pid_mutex` to prevent PID reuse races; fixed `IsTransientFileName` mistakenly dropping valid `.json` cache entries; added checkpoint continuity validation, strict 206 validation, single-thread sequential chunk mode, and stopping-flight queuing.
+
 ## 1.4.0
 
 * Added a full 6-platform (**Android**, **iOS**, **macOS**, **Windows**, **Linux**, and **Web**) multi-threaded chunked download and disk-backed resumable download engine with 100% backward compatibility with `1.3.x` public APIs:

@@ -35,11 +35,15 @@ class XueHuaNaviteCacheManagerPlugin :
     CacheHostApi {
 
     private lateinit var applicationContext: Context
+
+    @Volatile
     private var pluginBinding: FlutterPlugin.FlutterPluginBinding? = null
 
     private val config = CacheConfig()
 
     private var progressExecutor: ExecutorService = newProgressExecutor()
+
+    @Volatile
     private var progressScope: CoroutineScope =
         CoroutineScope(SupervisorJob() + progressExecutor.asCoroutineDispatcher())
 
@@ -100,16 +104,18 @@ class XueHuaNaviteCacheManagerPlugin :
             progressExecutor = newProgressExecutor()
             progressScope = CoroutineScope(SupervisorJob() + progressExecutor.asCoroutineDispatcher())
         }
+        storage.ensureStarted()
+        downloadEngine.ensureStarted()
         CacheHostApiRegistrar().register(this, flutterPluginBinding)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         CacheHostApiRegistrar().unregister(this, binding)
         pluginBinding = null
+        downloadEngine.shutdown()
+        storage.shutdown()
         progressScope.cancel()
         progressExecutor.shutdown()
-        storage.shutdown()
-        downloadEngine.shutdown()
     }
 
     private fun emitProgress(
@@ -169,7 +175,7 @@ class XueHuaNaviteCacheManagerPlugin :
             )
         }
         if (changes.subdirectoryChanged) {
-            storage.reloadIndexForDirectoryChange()
+            storage.switchSubdirectory(changes.previousSubdirectory, changes.nextSubdirectory)
         }
         if (this@XueHuaNaviteCacheManagerPlugin.config.autoTrimOnWrite) {
             storage.enforceConfiguredQuota()
@@ -293,11 +299,21 @@ class XueHuaNaviteCacheManagerPlugin :
         val effectiveUrl = url ?: "local://$cleanKey"
         val effectiveMime = mimeType ?: "application/octet-stream"
         val effectiveTtl = ttlSeconds ?: config.defaultTtlSeconds
+        val stem = CacheCryptoUtils.safeFileStem(cleanKey)
 
+        var tmpFile: File? = null
         try {
             val ext = CacheCryptoUtils.inferExtension(effectiveUrl, effectiveMime, fileExtension)
-            val destFile = File(storage.getCacheRootDir(), "$cleanKey.$ext")
-            destFile.writeBytes(bytes)
+            val rootDir = storage.getCacheRootDir()
+            val destFile = File(rootDir, "$stem.$ext")
+            val candidateTmp = File(rootDir, "$stem.${System.nanoTime()}.tmp")
+            tmpFile = candidateTmp
+            candidateTmp.writeBytes(bytes)
+            if (!candidateTmp.renameTo(destFile)) {
+                candidateTmp.copyTo(destFile, overwrite = true)
+                candidateTmp.delete()
+            }
+            tmpFile = null
             val checksum = CacheCryptoUtils.computeSha256String(bytes)
             val now = System.currentTimeMillis()
             val record = CacheRecord(
@@ -319,8 +335,10 @@ class XueHuaNaviteCacheManagerPlugin :
             )
             storage.putRecord(record, immediatePersist = false)
         } catch (e: FlutterError) {
+            tmpFile?.delete()
             throw e
         } catch (e: Exception) {
+            tmpFile?.delete()
             throw FlutterError("PUT_BYTES_FAILED", e.message, null)
         }
     }
@@ -339,19 +357,39 @@ class XueHuaNaviteCacheManagerPlugin :
         val cleanKey = key.trim()
         val cleanSource = sourceFilePath.trim()
         val sourceFile = File(cleanSource)
-        if (cleanKey.isEmpty() || !sourceFile.exists()) {
+        if (cleanKey.isEmpty() || !sourceFile.exists() || !sourceFile.isFile) {
             throw FlutterError("INVALID_SOURCE", "Source file does not exist: $cleanSource", null)
         }
         val effectiveUrl = url ?: "file://$cleanSource"
         val effectiveExt = fileExtension ?: sourceFile.extension.takeIf { it.isNotEmpty() }
         val effectiveMime = mimeType ?: "application/octet-stream"
         val effectiveTtl = ttlSeconds ?: config.defaultTtlSeconds
+        val stem = CacheCryptoUtils.safeFileStem(cleanKey)
 
+        var tmpFile: File? = null
         try {
             val ext = CacheCryptoUtils.inferExtension(effectiveUrl, effectiveMime, effectiveExt)
-            val destFile = File(storage.getCacheRootDir(), "$cleanKey.$ext")
-            sourceFile.copyTo(destFile, overwrite = true)
-            val checksum = CacheCryptoUtils.computeFileHash(destFile, "sha256")
+            val rootDir = storage.getCacheRootDir()
+            val destFile = File(rootDir, "$stem.$ext")
+            val samePath = try {
+                sourceFile.canonicalFile == destFile.canonicalFile
+            } catch (_: Exception) {
+                false
+            }
+            val checksum = if (samePath) {
+                CacheCryptoUtils.computeFileHash(destFile, "sha256")
+            } else {
+                val candidateTmp = File(rootDir, "$stem.${System.nanoTime()}.tmp")
+                tmpFile = candidateTmp
+                sourceFile.copyTo(candidateTmp, overwrite = true)
+                val digest = CacheCryptoUtils.computeFileHash(candidateTmp, "sha256")
+                if (!candidateTmp.renameTo(destFile)) {
+                    candidateTmp.copyTo(destFile, overwrite = true)
+                    candidateTmp.delete()
+                }
+                tmpFile = null
+                digest
+            }
             val now = System.currentTimeMillis()
             val record = CacheRecord(
                 key = cleanKey,
@@ -372,8 +410,10 @@ class XueHuaNaviteCacheManagerPlugin :
             )
             storage.putRecord(record, immediatePersist = false)
         } catch (e: FlutterError) {
+            tmpFile?.delete()
             throw e
         } catch (e: Exception) {
+            tmpFile?.delete()
             throw FlutterError("PUT_FILE_FAILED", e.message, null)
         }
     }

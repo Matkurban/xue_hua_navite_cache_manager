@@ -140,6 +140,29 @@ class CachedNetworkImageProvider
     return SynchronousFuture<CachedNetworkImageProvider>(this);
   }
 
+  /// 当 [key.forceRefresh] 为 `true` 时先驱逐内存 `ImageCache` 与活跃 completer，再解析图像流。
+  ///
+  /// Evicts any cached or live completer before resolving when [key.forceRefresh] is `true`.
+  ///
+  /// 参数 / Parameters:
+  /// - [configuration]: 图像解析配置 / Image resolution configuration.
+  /// - [stream]: 目标图像流 / Target [ImageStream].
+  /// - [key]: 图像提供者键 / Resolved [CachedNetworkImageProvider] key.
+  /// - [handleError]: 图像错误回调 / Error listener callback.
+  @override
+  void resolveStreamForKey(
+    ImageConfiguration configuration,
+    ImageStream stream,
+    CachedNetworkImageProvider key,
+    ImageErrorListener handleError,
+  ) {
+    if (key.forceRefresh) {
+      PaintingBinding.instance.imageCache.evict(key, includeLive: true);
+      _activeCompleters.remove(key);
+    }
+    super.resolveStreamForKey(configuration, stream, key, handleError);
+  }
+
   /// 创建或复用 [ImageStreamCompleter] 以异步加载并解码缓存图像。
   ///
   /// Creates or reuses an [ImageStreamCompleter] to load and decode the cached image.
@@ -155,9 +178,11 @@ class CachedNetworkImageProvider
     CachedNetworkImageProvider key,
     ImageDecoderCallback decode,
   ) {
-    final ImageStreamCompleter? existing = _activeCompleters[key];
-    if (existing != null) {
-      return existing;
+    if (!key.forceRefresh) {
+      final ImageStreamCompleter? existing = _activeCompleters[key];
+      if (existing != null) {
+        return existing;
+      }
     }
 
     final StreamController<ImageChunkEvent> chunkEvents =
@@ -165,7 +190,7 @@ class CachedNetworkImageProvider
 
     late final MultiFrameImageStreamCompleter completer;
     completer = MultiFrameImageStreamCompleter(
-      codec: _loadAsync(key, chunkEvents, decode),
+      codec: _loadAsync(key, chunkEvents, decode, () => completer),
       chunkEvents: chunkEvents.stream,
       scale: key.scale,
       debugLabel: key.url,
@@ -193,6 +218,7 @@ class CachedNetworkImageProvider
   /// - [key]: 图像提供者键 / Resolved [CachedNetworkImageProvider] key.
   /// - [chunkEvents]: 用于推送下载块进度的流控制器 / Stream controller receiving download chunk progress events.
   /// - [decode]: Flutter 引擎图像解码回调 / Engine image decoder callback.
+  /// - [getCompleter]: 获取当前加载对应完成器的闭包，避免失败回调误驱逐新加载 / Closure returning this load's completer to avoid evicting newer loads on error.
   ///
   /// 返回 / Returns:
   /// 解码完成后的 [ui.Codec] 实例 / Decoded [ui.Codec] instance.
@@ -200,6 +226,7 @@ class CachedNetworkImageProvider
     CachedNetworkImageProvider key,
     StreamController<ImageChunkEvent> chunkEvents,
     ImageDecoderCallback decode,
+    ImageStreamCompleter Function() getCompleter,
   ) async {
     final manager = key.cacheManager ?? XueHuaNaviteCacheManager.instance;
     StreamSubscription<CacheProgressEvent>? progressSub;
@@ -297,10 +324,13 @@ class CachedNetworkImageProvider
         maxHeight: key.maxHeight,
       );
     } catch (error) {
-      _activeCompleters.remove(key);
-      scheduleMicrotask(() {
-        PaintingBinding.instance.imageCache.evict(key);
-      });
+      final ImageStreamCompleter currentCompleter = getCompleter();
+      if (identical(_activeCompleters[key], currentCompleter)) {
+        _activeCompleters.remove(key);
+        scheduleMicrotask(() {
+          PaintingBinding.instance.imageCache.evict(key);
+        });
+      }
       key.errorListener?.call(error);
       rethrow;
     } finally {
@@ -329,9 +359,10 @@ class CachedNetworkImageProvider
     return memoryEvicted;
   }
 
-  /// 比较两个 [CachedNetworkImageProvider] 是否指向相同的缓存图像与解码尺寸。
+  /// 比较两个 [CachedNetworkImageProvider] 是否指向相同的缓存图像、刷新策略、管理器实例与解码尺寸。
   ///
-  /// Compares two [CachedNetworkImageProvider] instances by URL, scale, key, and decode bounds.
+  /// Compares two [CachedNetworkImageProvider] instances by URL, scale, key,
+  /// decode bounds, [cacheManager], and [forceRefresh].
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
@@ -340,12 +371,22 @@ class CachedNetworkImageProvider
         other.scale == scale &&
         other.cacheKey == cacheKey &&
         other.maxWidth == maxWidth &&
-        other.maxHeight == maxHeight;
+        other.maxHeight == maxHeight &&
+        other.cacheManager == cacheManager &&
+        other.forceRefresh == forceRefresh;
   }
 
   /// 计算当前提供者的哈希值 / Computes the hash code for this provider.
   @override
-  int get hashCode => Object.hash(url, scale, cacheKey, maxWidth, maxHeight);
+  int get hashCode => Object.hash(
+    url,
+    scale,
+    cacheKey,
+    maxWidth,
+    maxHeight,
+    cacheManager,
+    forceRefresh,
+  );
 
   /// 返回用于调试日志的可读字符串表示。
   ///

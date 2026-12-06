@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -57,6 +58,20 @@ std::string ChecksumAlgToString(WireCacheChecksumAlgorithm alg);
 WireCacheChecksumAlgorithm WireChecksumFromString(const std::string& raw);
 std::string EvictionPolicyToString(WireCacheEvictionPolicy policy);
 
+/// 将逻辑缓存键映射为安全的磁盘文件名主干（防路径穿越与 Windows 保留设备名冲突）。
+///
+/// Maps a logical cache key to a safe disk file stem preventing path traversal
+/// and Windows reserved device name collisions.
+std::string SafeFileStem(const std::string& key);
+
+/// 校验并清理缓存子目录名称，若含非法路径字符或穿越片段则回退默认值。
+///
+/// Sanitizes a cache subdirectory name, falling back to `"xue_hua_network_cache"` if invalid.
+std::string SanitizeCacheSubdirectory(const std::string& raw);
+
+/// 生成进程内唯一的临时文件后缀，避免并发写入冲突 / Generates a unique temp suffix.
+std::string UniqueTempSuffix();
+
 /// 根据显式扩展名、URL 路径或 MIME 类型推断文件扩展名 / Infers file extension.
 std::string InferExtension(const std::string& url,
                            const std::string& mime_type,
@@ -86,9 +101,12 @@ std::vector<ChunkMeta> PlanChunks(int64_t first_end,
 /// 预分配指定大小的磁盘文件 / Preallocates a file on disk to [total_bytes].
 bool PreallocateFile(const std::wstring& path, int64_t total_bytes);
 
-/// 可中断休眠，响应 [control] 的暂停/取消标志 / Interruptible sleep respecting [control].
+/// 可中断休眠，响应 [control] 的暂停/取消标志及可选 [should_stop] 谓词。
+///
+/// Interruptible sleep respecting [control] and an optional [should_stop] predicate.
 void SleepInterruptible(int64_t delay_ms,
-                        const std::shared_ptr<DownloadControl>& control);
+                        const std::shared_ptr<DownloadControl>& control,
+                        const std::function<bool()>& should_stop = nullptr);
 
 std::map<std::string, std::string> ExtractStringMap(
     const ::flutter::EncodableMap& encodable);

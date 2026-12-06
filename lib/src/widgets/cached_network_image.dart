@@ -387,8 +387,9 @@ class CachedNetworkImage extends StatelessWidget {
 
   /// 为自定义 [imageBuilder] 返回的组件补充合理布局约束，避免在无界父容器中尺寸坍缩。
   ///
-  /// Applies explicit or natural-aspect-ratio constraints around [built] so custom
-  /// [imageBuilder] widgets do not collapse inside unbounded parents.
+  /// Applies explicit [SizedBox] bounds or unbounded-only [LimitedBox] fallbacks around [built]
+  /// so self-sized widgets (such as `CircleAvatar`) keep their intrinsic size while unbounded
+  /// decoration containers retain non-zero dimensions.
   ///
   /// 参数 / Parameters:
   /// - [built]: [imageBuilder] 返回的自定义组件 / Widget returned by [imageBuilder].
@@ -408,19 +409,6 @@ class CachedNetworkImage extends StatelessWidget {
         ? decoded.height / imgScale
         : null;
 
-    bool hasOwnBoundedWidth = false;
-    bool hasOwnBoundedHeight = false;
-    if (built is Container && built.constraints != null) {
-      hasOwnBoundedWidth = built.constraints!.hasBoundedWidth;
-      hasOwnBoundedHeight = built.constraints!.hasBoundedHeight;
-    } else if (built is SizedBox) {
-      hasOwnBoundedWidth = built.width != null;
-      hasOwnBoundedHeight = built.height != null;
-    } else if (built is ConstrainedBox) {
-      hasOwnBoundedWidth = built.constraints.hasBoundedWidth;
-      hasOwnBoundedHeight = built.constraints.hasBoundedHeight;
-    }
-
     Widget result = built;
     if (width != null || height != null) {
       result = SizedBox(width: width, height: height, child: result);
@@ -433,26 +421,14 @@ class CachedNetworkImage extends StatelessWidget {
           : 1.0;
       final double fallbackWidth =
           width ??
-          (hasOwnBoundedWidth
-              ? double.infinity
-              : (height != null
-                    ? height! * aspectRatio
-                    : (naturalWidth ?? 100.0)));
+          (height != null ? height! * aspectRatio : (naturalWidth ?? 100.0));
       final double fallbackHeight =
           height ??
-          (hasOwnBoundedHeight
-              ? double.infinity
-              : (width != null
-                    ? width! / aspectRatio
-                    : (naturalHeight ?? 100.0)));
+          (width != null ? width! / aspectRatio : (naturalHeight ?? 100.0));
 
-      result = ConstrainedBox(
-        constraints: BoxConstraints(
-          minWidth: hasOwnBoundedWidth ? 0.0 : fallbackWidth,
-          maxWidth: fallbackWidth,
-          minHeight: hasOwnBoundedHeight ? 0.0 : fallbackHeight,
-          maxHeight: fallbackHeight,
-        ),
+      result = LimitedBox(
+        maxWidth: width ?? fallbackWidth,
+        maxHeight: height ?? fallbackHeight,
         child: result,
       );
     }
@@ -533,9 +509,12 @@ class CachedNetworkImage extends StatelessWidget {
             int? frame,
             bool wasSynchronouslyLoaded,
           ) {
-            hasFrameLoaded = frame != null;
+            final RawImage? rawImage = _extractRawImage(child);
+            final bool hasGaplessPreviousFrame =
+                frame == null && gaplessPlayback && rawImage?.image != null;
+            hasFrameLoaded = frame != null || hasGaplessPreviousFrame;
 
-            if (frame == null && !wasSynchronouslyLoaded) {
+            if (!hasFrameLoaded && !wasSynchronouslyLoaded) {
               if (placeholder != null) {
                 return SizedBox(
                   width: width,
@@ -553,12 +532,12 @@ class CachedNetworkImage extends StatelessWidget {
               return SizedBox(width: width, height: height);
             }
 
-            final RawImage? rawImage = _extractRawImage(child);
-
             if (imageBuilder == null &&
                 hasRoundedCorners &&
                 rawImage?.image != null) {
-              if (wasSynchronouslyLoaded || fadeInDuration == Duration.zero) {
+              if (wasSynchronouslyLoaded ||
+                  hasGaplessPreviousFrame ||
+                  fadeInDuration == Duration.zero) {
                 return _buildRoundedRawImage(context, rawImage!, opacity: 1.0);
               }
               return TweenAnimationBuilder<double>(
@@ -582,7 +561,9 @@ class CachedNetworkImage extends StatelessWidget {
                   )
                 : child;
 
-            if (wasSynchronouslyLoaded || fadeInDuration == Duration.zero) {
+            if (wasSynchronouslyLoaded ||
+                hasGaplessPreviousFrame ||
+                fadeInDuration == Duration.zero) {
               return resolvedChild;
             }
 

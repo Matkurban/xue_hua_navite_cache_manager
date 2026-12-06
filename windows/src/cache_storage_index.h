@@ -84,14 +84,17 @@ class CacheStorageIndex {
                                   WireCacheFetchResult* out_fresh_hit,
                                   CacheRecord* out_existing);
 
-  WireCacheEntry UpdateAfter304(const std::string& key,
-                                const CacheRecord& existing,
-                                int64_t now,
-                                int64_t ttl_sec,
-                                const std::string& new_etag,
-                                const std::string& new_last_mod,
-                                const std::string& tag,
-                                bool pinned);
+  /// 304 响应后刷新缓存条目；若底层磁盘文件已丢失则清理幽灵记录并返回 `std::nullopt`。
+  ///
+  /// Refreshes an entry after HTTP 304; removes ghost record and returns `std::nullopt` if file is missing.
+  std::optional<WireCacheEntry> UpdateAfter304(const std::string& key,
+                                               const CacheRecord& existing,
+                                               int64_t now,
+                                               int64_t ttl_sec,
+                                               const std::string& new_etag,
+                                               const std::string& new_last_mod,
+                                               const std::string& tag,
+                                               bool pinned);
 
   WireCacheEntry PutRecord(const CacheRecord& record, bool auto_trim);
   std::optional<WireCacheEntry> GetFileFromCache(const std::string& key,
@@ -113,17 +116,21 @@ class CacheStorageIndex {
  private:
   void ScheduleIndexFlush();
   void IndexFlushLoop();
-  int RemoveExpiredLocked();
+  int RemoveExpiredLocked(const std::string& protected_key = "");
   int EnforceQuotaLocked(int64_t target_max_bytes,
                          int max_entries,
                          const std::string& eviction_policy,
                          const std::string& protected_key);
+  std::optional<PartialDownloadMeta> ReadPartialMetaAtPath(
+      const std::string& meta_path) const;
 
   ActiveKeyChecker is_key_active_;
   mutable std::mutex config_mutex_;
   CacheConfig config_;
 
   mutable std::mutex index_mutex_;
+  mutable std::mutex meta_io_mutex_;
+  mutable std::mutex flush_io_mutex_;
   std::map<std::string, CacheRecord> entries_;
   int64_t total_cached_bytes_ = 0;
   int64_t hit_count_ = 0;

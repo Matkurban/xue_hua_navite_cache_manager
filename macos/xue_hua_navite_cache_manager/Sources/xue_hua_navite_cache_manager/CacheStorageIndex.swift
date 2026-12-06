@@ -9,6 +9,7 @@ internal final class CacheStorageIndex: @unchecked Sendable {
   private let isKeyActive: (String) -> Bool
 
   private let indexLock = NSLock()
+  private let partialMetaLock = NSLock()
   private let persistQueue = DispatchQueue(
     label: "com.kurban.xue_hua_navite_cache_manager.macos.persist",
     qos: .utility
@@ -31,7 +32,9 @@ internal final class CacheStorageIndex: @unchecked Sendable {
   ///
   /// Resolves the macOS cache root URL under `~/Library/Caches/<BundleID>/<subdir>`.
   func resolveCacheRootURL(subdirectory: String? = nil) -> URL {
-    let sub = subdirectory ?? config.currentSubdirectory()
+    let sub = CacheCryptoAndHttpUtils.sanitizeCacheSubdirectory(
+      subdirectory ?? config.currentSubdirectory()
+    )
     let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
       ?? URL(fileURLWithPath: NSTemporaryDirectory())
     let bundleId = Bundle.main.bundleIdentifier ?? "com.kurban.xue_hua_navite_cache_manager"
@@ -54,41 +57,47 @@ internal final class CacheStorageIndex: @unchecked Sendable {
   }
 
   func getPartialURL(forKey key: String) -> URL {
-    return getCacheRootURL().appendingPathComponent("\(key).partial")
+    let stem = CacheCryptoAndHttpUtils.safeFileStem(key)
+    return getCacheRootURL().appendingPathComponent("\(stem).partial")
   }
 
   func getPartialMetaURL(forKey key: String) -> URL {
-    return getCacheRootURL().appendingPathComponent("\(key).partial.meta")
+    let stem = CacheCryptoAndHttpUtils.safeFileStem(key)
+    return getCacheRootURL().appendingPathComponent("\(stem).partial.meta")
   }
 
-  /// 原子写入 `<key>.partial.meta` 断点元数据 / Atomically writes `<key>.partial.meta`.
+  /// 原子写入 `<stem>.partial.meta` 断点元数据（加锁并直接使用 `Data.write(options: .atomic)`，绝不预删目标文件）。
+  ///
+  /// Atomically writes `<stem>.partial.meta` under lock using `Data.write(options: .atomic)`.
   func writePartialMetaAtomic(_ meta: PartialDownloadMeta) {
+    partialMetaLock.lock()
+    defer { partialMetaLock.unlock() }
     let metaURL = getPartialMetaURL(forKey: meta.key)
-    let tmpURL = getCacheRootURL().appendingPathComponent("\(meta.key).partial.meta.tmp")
     if let data = try? JSONEncoder().encode(meta) {
-      try? data.write(to: tmpURL, options: .atomic)
-      try? FileManager.default.removeItem(at: metaURL)
-      if (try? FileManager.default.moveItem(at: tmpURL, to: metaURL)) == nil {
-        try? data.write(to: metaURL, options: .atomic)
-        try? FileManager.default.removeItem(at: tmpURL)
-      }
+      try? data.write(to: metaURL, options: .atomic)
     }
   }
 
-  /// 读取并解析 `<key>.partial.meta` / Reads and decodes `<key>.partial.meta`.
+  /// 读取并解析 `<stem>.partial.meta` / Reads and decodes `<stem>.partial.meta`.
   func readPartialMeta(forKey key: String) -> PartialDownloadMeta? {
-    let url = getPartialMetaURL(forKey: key)
+    return readPartialMeta(at: getPartialMetaURL(forKey: key))
+  }
+
+  private func readPartialMeta(at url: URL) -> PartialDownloadMeta? {
     guard let data = try? Data(contentsOf: url) else { return nil }
     return try? JSONDecoder().decode(PartialDownloadMeta.self, from: data)
   }
 
   /// 删除指定缓存键关联的所有临时断点文件 / Removes all partial files associated with `key`.
   func deletePartialFiles(forKey key: String) {
-    try? FileManager.default.removeItem(at: getPartialURL(forKey: key))
-    try? FileManager.default.removeItem(at: getPartialMetaURL(forKey: key))
-    try? FileManager.default.removeItem(
-      at: getCacheRootURL().appendingPathComponent("\(key).partial.meta.tmp")
-    )
+    deletePartialFiles(forStem: CacheCryptoAndHttpUtils.safeFileStem(key))
+  }
+
+  private func deletePartialFiles(forStem stem: String) {
+    let root = getCacheRootURL()
+    try? FileManager.default.removeItem(at: root.appendingPathComponent("\(stem).partial"))
+    try? FileManager.default.removeItem(at: root.appendingPathComponent("\(stem).partial.meta"))
+    try? FileManager.default.removeItem(at: root.appendingPathComponent("\(stem).partial.meta.tmp"))
   }
 
   /// 判断断点元数据是否无效或已过期 / Returns whether a checkpoint is missing, mismatched, or expired.
@@ -121,40 +130,42 @@ internal final class CacheStorageIndex: @unchecked Sendable {
     let ttlMs = snap.incompleteDownloadTtlSeconds * 1000
     let now = Int64(Date().timeIntervalSince1970 * 1000)
     var removed = 0
-    var validMetaKeys = Set<String>()
+    var validMetaStems = Set<String>()
 
     for url in urls {
       let name = url.lastPathComponent
       guard name.hasSuffix(".partial.meta") else { continue }
-      let key = String(name.dropLast(".partial.meta".count))
-      if isKeyActive(key) {
-        validMetaKeys.insert(key)
+      let stem = String(name.dropLast(".partial.meta".count))
+      let meta = readPartialMeta(at: url)
+      let logicalKey = meta?.key ?? stem
+      if isKeyActive(logicalKey) || isKeyActive(stem) {
+        validMetaStems.insert(stem)
         continue
       }
-      let partialPath = getPartialURL(forKey: key).path
+      let partialPath = rootURL.appendingPathComponent("\(stem).partial").path
       let fileSize = (try? FileManager.default.attributesOfItem(atPath: partialPath)[.size] as? NSNumber)?.int64Value ?? -1
-      let meta = readPartialMeta(forKey: key)
       if isPartialNullOrExpired(meta: meta, fileSize: fileSize, now: now, ttlMs: ttlMs) {
-        deletePartialFiles(forKey: key)
-        removed += 1
+        if !isKeyActive(logicalKey) && !isKeyActive(stem) {
+          deletePartialFiles(forStem: stem)
+          removed += 1
+        }
       } else {
-        validMetaKeys.insert(key)
+        validMetaStems.insert(stem)
       }
     }
 
-    // 清理无对应 .meta 的非活跃孤立 .partial 与 .partial.meta.tmp
     for url in urls {
       let name = url.lastPathComponent
       if name.hasSuffix(".partial") {
-        let key = String(name.dropLast(".partial".count))
-        if !isKeyActive(key) && !validMetaKeys.contains(key) {
+        let stem = String(name.dropLast(".partial".count))
+        if !isKeyActive(stem) && !validMetaStems.contains(stem) {
           if (try? FileManager.default.removeItem(at: url)) != nil {
             removed += 1
           }
         }
       } else if name.hasSuffix(".partial.meta.tmp") {
-        let key = String(name.dropLast(".partial.meta.tmp".count))
-        if !isKeyActive(key) {
+        let stem = String(name.dropLast(".partial.meta.tmp".count))
+        if !isKeyActive(stem) {
           if (try? FileManager.default.removeItem(at: url)) != nil {
             removed += 1
           }
@@ -179,9 +190,8 @@ internal final class CacheStorageIndex: @unchecked Sendable {
     for url in urls {
       let name = url.lastPathComponent
       guard name.hasSuffix(".partial.meta") else { continue }
-      let key = String(name.dropLast(".partial.meta".count))
-      guard let meta = readPartialMeta(forKey: key) else { continue }
-      let partialPath = getPartialURL(forKey: key).path
+      guard let meta = readPartialMeta(at: url) else { continue }
+      let partialPath = getPartialURL(forKey: meta.key).path
       let size = (try? FileManager.default.attributesOfItem(atPath: partialPath)[.size] as? NSNumber)?.int64Value ?? -1
       guard size == meta.totalBytes else { continue }
       results.append(meta.toWire())
@@ -200,43 +210,48 @@ internal final class CacheStorageIndex: @unchecked Sendable {
       options: [.skipsHiddenFiles]
     ) else { return 0 }
 
-    var keysToClean = Set<String>()
+    var stemsToClean: [String: String] = [:]
     for url in urls {
       let name = url.lastPathComponent
-      let key: String?
+      let stem: String?
       if name.hasSuffix(".partial.meta") {
-        key = String(name.dropLast(".partial.meta".count))
+        stem = String(name.dropLast(".partial.meta".count))
       } else if name.hasSuffix(".partial.meta.tmp") {
-        key = String(name.dropLast(".partial.meta.tmp".count))
+        stem = String(name.dropLast(".partial.meta.tmp".count))
       } else if name.hasSuffix(".partial") {
-        key = String(name.dropLast(".partial".count))
+        stem = String(name.dropLast(".partial".count))
       } else {
-        key = nil
+        stem = nil
       }
-      if let key, !isKeyActive(key) {
-        keysToClean.insert(key)
+      if let stem {
+        let meta = name.hasSuffix(".partial.meta") ? readPartialMeta(at: url) : nil
+        stemsToClean[stem] = meta?.key ?? stemsToClean[stem] ?? stem
       }
     }
 
     var removed: Int64 = 0
-    for key in keysToClean {
-      deletePartialFiles(forKey: key)
-      removed += 1
+    for (stem, logicalKey) in stemsToClean {
+      if !isKeyActive(logicalKey) && !isKeyActive(stem) {
+        deletePartialFiles(forStem: stem)
+        removed += 1
+      }
     }
     return removed
   }
 
   /// 确保磁盘索引已加载到内存 / Ensures the disk index is loaded into memory.
   func ensureIndexLoaded() {
-    _ = getCacheRootURL()
+    let rootURL = getCacheRootURL()
     indexLock.lock()
     if indexLoaded {
       indexLock.unlock()
       return
     }
-    indexLoaded = true
     entries.removeAll()
     totalCachedBytes = 0
+    hitCount = 0
+    missCount = 0
+    evictionCount = 0
     let indexURL = getIndexURL()
     if let data = try? Data(contentsOf: indexURL),
        let container = try? JSONDecoder().decode(IndexContainer.self, from: data) {
@@ -244,7 +259,7 @@ internal final class CacheStorageIndex: @unchecked Sendable {
       missCount = container.missCount
       evictionCount = container.evictionCount
       for record in container.entries {
-        if let validPath = resolveExistingFilePath(record) {
+        if let validPath = resolveExistingFilePath(record, rootURL: rootURL) {
           var updated = record
           updated.filePath = validPath
           entries[updated.key] = updated
@@ -252,42 +267,70 @@ internal final class CacheStorageIndex: @unchecked Sendable {
         }
       }
     }
-    recoverOrphanedFilesOnDiskLocked()
+    recoverOrphanedFilesOnDiskLocked(rootURL: rootURL)
+    indexLoaded = true
     indexLock.unlock()
     cleanupExpiredPartialFiles()
   }
 
-  /// 在缓存子目录变更后刷盘并重载索引 / Flushes the old subdirectory index and reloads from the new one.
-  func reloadIndexForDirectoryChange(previousSubdirectory: String) {
-    flushIndexNow(subdirectory: previousSubdirectory)
+  /// 在缓存子目录变更后安全刷盘旧目录、清空内存状态并重载新目录索引。
+  ///
+  /// Flushes the previous subdirectory synchronously on `persistQueue`, resets in-memory state,
+  /// updates active subdirectory to `nextSubdirectory`, and reloads the new index.
+  func reloadIndexForDirectoryChange(previousSubdirectory: String, nextSubdirectory: String) {
     indexLock.lock()
-    indexLoaded = false
+    pendingPersistWorkItem?.cancel()
+    pendingPersistWorkItem = nil
     indexLock.unlock()
+
+    persistQueue.sync {
+      self.flushIndexNow(subdirectory: previousSubdirectory)
+    }
+
+    indexLock.lock()
+    pendingPersistWorkItem?.cancel()
+    pendingPersistWorkItem = nil
+    entries.removeAll()
+    totalCachedBytes = 0
+    hitCount = 0
+    missCount = 0
+    evictionCount = 0
+    indexLoaded = false
+    config.setSubdirectory(nextSubdirectory)
+    indexLock.unlock()
+
     ensureIndexLoaded()
   }
 
-  private func resolveExistingFilePath(_ record: CacheRecord) -> String? {
-    if FileManager.default.fileExists(atPath: record.filePath) {
-      return record.filePath
+  private func isInsideRoot(_ candidateURL: URL, rootURL: URL) -> Bool {
+    let rootPath = rootURL.standardizedFileURL.path
+    let candidatePath = candidateURL.standardizedFileURL.path
+    return candidatePath == rootPath || candidatePath.hasPrefix(rootPath + "/")
+  }
+
+  private func resolveExistingFilePath(_ record: CacheRecord, rootURL: URL) -> String? {
+    let directURL = URL(fileURLWithPath: record.filePath)
+    if FileManager.default.fileExists(atPath: directURL.path) && isInsideRoot(directURL, rootURL: rootURL) {
+      return directURL.path
     }
-    let fileName = URL(fileURLWithPath: record.filePath).lastPathComponent
+    let fileName = directURL.lastPathComponent
     if !fileName.isEmpty {
-      let candidate = getCacheRootURL().appendingPathComponent(fileName).path
-      if FileManager.default.fileExists(atPath: candidate) {
-        return candidate
+      let candidateURL = rootURL.appendingPathComponent(fileName)
+      if FileManager.default.fileExists(atPath: candidateURL.path) && isInsideRoot(candidateURL, rootURL: rootURL) {
+        return candidateURL.path
       }
     }
     return nil
   }
 
-  private func recoverOrphanedFilesOnDiskLocked() {
-    let rootURL = getCacheRootURL()
+  private func recoverOrphanedFilesOnDiskLocked(rootURL: URL) {
     guard let fileURLs = try? FileManager.default.contentsOfDirectory(
       at: rootURL,
       includingPropertiesForKeys: [.fileSizeKey, .creationDateKey, .contentModificationDateKey],
       options: [.skipsHiddenFiles]
     ) else { return }
 
+    let knownPaths = Set(entries.values.map { $0.filePath })
     let defaultTtl = config.snapshot().defaultTtlSeconds
     var recoveredAny = false
     for fileURL in fileURLs {
@@ -297,11 +340,11 @@ internal final class CacheStorageIndex: @unchecked Sendable {
         fileName.hasSuffix(".part") ||
         fileName.hasSuffix(".meta") ||
         fileName.hasSuffix(".tmp") ||
-        fileName.hasSuffix(".hdr") ||
-        fileName.hasSuffix(".json")
+        fileName.hasSuffix(".hdr")
       {
         continue
       }
+      if knownPaths.contains(fileURL.path) { continue }
       let key = fileURL.deletingPathExtension().lastPathComponent
       if key.isEmpty || entries[key] != nil { continue }
       let values = try? fileURL.resourceValues(
@@ -339,8 +382,9 @@ internal final class CacheStorageIndex: @unchecked Sendable {
 
   private func schedulePersistIndexLocked(immediate: Bool = false) {
     pendingPersistWorkItem?.cancel()
+    let targetSubdir = config.currentSubdirectory()
     let work = DispatchWorkItem { [weak self] in
-      self?.flushIndexNow()
+      self?.flushIndexNow(subdirectory: targetSubdir)
     }
     pendingPersistWorkItem = work
     if immediate {
@@ -350,9 +394,17 @@ internal final class CacheStorageIndex: @unchecked Sendable {
     }
   }
 
-  /// 立即将内存索引原子持久化到磁盘 / Immediately flushes the in-memory index atomically to disk.
+  /// 立即将内存索引原子持久化到磁盘（在 `indexLock` 内捕获目标子目录与快照）。
+  ///
+  /// Immediately flushes the in-memory index atomically to disk, capturing the target
+  /// subdirectory and entry snapshot together under `indexLock`.
   func flushIndexNow(subdirectory: String? = nil) {
     indexLock.lock()
+    let targetSubdir = subdirectory ?? config.currentSubdirectory()
+    if targetSubdir != config.currentSubdirectory() && !indexLoaded {
+      indexLock.unlock()
+      return
+    }
     let container = IndexContainer(
       hitCount: hitCount,
       missCount: missCount,
@@ -361,11 +413,11 @@ internal final class CacheStorageIndex: @unchecked Sendable {
     )
     indexLock.unlock()
 
-    let rootURL = resolveCacheRootURL(subdirectory: subdirectory)
+    let rootURL = resolveCacheRootURL(subdirectory: targetSubdir)
     if !FileManager.default.fileExists(atPath: rootURL.path) {
       try? FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
     }
-    let indexURL = getIndexURL(subdirectory: subdirectory)
+    let indexURL = getIndexURL(subdirectory: targetSubdir)
     if let data = try? JSONEncoder().encode(container) {
       try? data.write(to: indexURL, options: .atomic)
     }
@@ -426,7 +478,9 @@ internal final class CacheStorageIndex: @unchecked Sendable {
     indexLock.unlock()
   }
 
-  /// 更新 304 Not Modified 重校验后的记录 / Updates cache metadata after a 304 response.
+  /// 更新 304 Not Modified 重校验后的记录；若磁盘文件已不存在则返回 `nil` 触发完整重下。
+  ///
+  /// Updates cache metadata after a 304 response, returning `nil` if the backing file no longer exists.
   func updateAfter304(
     key: String,
     existing: CacheRecord,
@@ -436,9 +490,19 @@ internal final class CacheStorageIndex: @unchecked Sendable {
     newLastModified: String?,
     tag: String?,
     pinned: Bool
-  ) -> WireCacheEntry {
-    var updated = existing
+  ) -> WireCacheEntry? {
     indexLock.lock()
+    defer { indexLock.unlock() }
+    let current = entries[key]
+    var updated = current ?? existing
+    guard FileManager.default.fileExists(atPath: updated.filePath) else {
+      if let current {
+        entries.removeValue(forKey: key)
+        totalCachedBytes = max(0, totalCachedBytes - current.sizeBytes)
+        schedulePersistIndexLocked()
+      }
+      return nil
+    }
     updated.lastAccessedAtMs = now
     updated.expiresAtMs = now + ttlSec * 1000
     updated.hitCount += 1
@@ -446,11 +510,12 @@ internal final class CacheStorageIndex: @unchecked Sendable {
     if let newLastModified { updated.lastModified = newLastModified }
     if let tag { updated.tag = tag }
     if pinned { updated.pinned = true }
+    if current == nil {
+      totalCachedBytes += updated.sizeBytes
+    }
     entries[key] = updated
     schedulePersistIndexLocked(immediate: true)
-    let wire = updated.toWire()
-    indexLock.unlock()
-    return wire
+    return updated.toWire()
   }
 
   /// 写入或替换缓存记录并按需执行配额淘汰 / Inserts or updates a cache record and enforces quotas if enabled.
@@ -571,7 +636,7 @@ internal final class CacheStorageIndex: @unchecked Sendable {
     cleanupExpiredPartialFiles()
     indexLock.lock()
     defer { indexLock.unlock() }
-    let count = removeExpiredLocked()
+    let count = removeExpiredLocked(protectedKey: nil)
     if count > 0 {
       schedulePersistIndexLocked()
     }
@@ -667,9 +732,11 @@ internal final class CacheStorageIndex: @unchecked Sendable {
     return stats
   }
 
-  private func removeExpiredLocked() -> Int {
+  private func removeExpiredLocked(protectedKey: String?) -> Int {
     let now = Int64(Date().timeIntervalSince1970 * 1000)
-    let expiredKeys = entries.values.filter { !$0.pinned && $0.isExpired(nowMs: now) }.map { $0.key }
+    let expiredKeys = entries.values
+      .filter { !$0.pinned && $0.key != protectedKey && $0.isExpired(nowMs: now) }
+      .map { $0.key }
     for k in expiredKeys {
       if let removed = entries.removeValue(forKey: k) {
         totalCachedBytes = max(0, totalCachedBytes - removed.sizeBytes)
@@ -689,7 +756,7 @@ internal final class CacheStorageIndex: @unchecked Sendable {
     if checkOnlyFastPath && totalCachedBytes <= targetMaxBytes && entries.count <= snap.maxEntries {
       return 0
     }
-    var evicted = removeExpiredLocked()
+    var evicted = removeExpiredLocked(protectedKey: protectedKey)
     if snap.evictionPolicy == "ttlOnly" { return evicted }
     if totalCachedBytes <= targetMaxBytes && entries.count <= snap.maxEntries { return evicted }
 

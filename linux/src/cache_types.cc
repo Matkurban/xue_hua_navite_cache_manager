@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 
 #include "cache_utils.h"
 
@@ -99,8 +100,9 @@ DownloadRequest ParseDownloadRequest(XueHuaCacheWireCacheRequest* wire) {
   }
   if (int64_t* threads_ptr =
           xue_hua_cache_wire_cache_request_get_chunk_download_threads(wire)) {
-    request.chunk_download_threads =
-        std::max(1, static_cast<int>(*threads_ptr));
+    const int64_t clamped = std::min<int64_t>(
+        std::max<int64_t>(1, *threads_ptr), static_cast<int64_t>(INT_MAX));
+    request.chunk_download_threads = static_cast<int>(clamped);
   }
   if (int64_t* chunk_size_ptr =
           xue_hua_cache_wire_cache_request_get_chunk_size_bytes(wire)) {
@@ -190,15 +192,14 @@ void DownloadControl::UnregisterPid(GPid pid) {
 }
 
 void DownloadControl::AbortAll() {
-  std::vector<GPid> pids;
   {
     std::lock_guard<std::mutex> lock(pid_mutex);
-    pids = active_pids;
-  }
-  for (GPid pid : pids) {
-    ::kill(static_cast<pid_t>(pid), SIGTERM);
+    for (GPid pid : active_pids) {
+      ::kill(static_cast<pid_t>(pid), SIGTERM);
+    }
   }
   sleep_cv.notify_all();
+  GetConnectionSemaphore().NotifyAll();
 }
 
 void DownloadControl::RequestPause() {
@@ -212,11 +213,22 @@ void DownloadControl::RequestCancel(bool remove_partial) {
   AbortAll();
 }
 
-void DownloadControl::SleepInterruptible(int64_t ms) {
-  if (ms <= 0 || IsStopped()) return;
+void DownloadControl::SleepInterruptible(
+    int64_t ms,
+    const std::function<bool()>& should_stop) {
+  if (ms <= 0 || IsStopped() || (should_stop && should_stop())) return;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
   std::unique_lock<std::mutex> lock(sleep_mutex);
-  sleep_cv.wait_for(lock, std::chrono::milliseconds(ms),
-                    [this]() { return IsStopped(); });
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (IsStopped() || (should_stop && should_stop())) return;
+    const auto slice = std::min(
+        deadline,
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(50));
+    sleep_cv.wait_until(lock, slice, [this, &should_stop]() {
+      return IsStopped() || (should_stop && should_stop());
+    });
+  }
 }
 
 ConnectionSemaphore::ConnectionSemaphore(int limit)
@@ -230,14 +242,21 @@ void ConnectionSemaphore::SetLimit(int limit) {
   cv_.notify_all();
 }
 
+void ConnectionSemaphore::NotifyAll() { cv_.notify_all(); }
+
 bool ConnectionSemaphore::Acquire(
-    const std::shared_ptr<DownloadControl>& control) {
+    const std::shared_ptr<DownloadControl>& control,
+    const std::function<bool()>& should_stop) {
   std::unique_lock<std::mutex> lock(mu_);
   while (active_ >= limit_) {
-    if (control && control->IsStopped()) return false;
+    if ((control && control->IsStopped()) || (should_stop && should_stop())) {
+      return false;
+    }
     cv_.wait_for(lock, std::chrono::milliseconds(50));
   }
-  if (control && control->IsStopped()) return false;
+  if ((control && control->IsStopped()) || (should_stop && should_stop())) {
+    return false;
+  }
   active_++;
   return true;
 }
@@ -247,12 +266,12 @@ void ConnectionSemaphore::Release() {
     std::lock_guard<std::mutex> lock(mu_);
     if (active_ > 0) active_--;
   }
-  cv_.notify_one();
+  cv_.notify_all();
 }
 
 ConnectionSemaphore& GetConnectionSemaphore() {
-  static ConnectionSemaphore sem(12);
-  return sem;
+  static ConnectionSemaphore* sem = new ConnectionSemaphore(12);
+  return *sem;
 }
 
 void SpeedTracker::AddBytes(int64_t bytes) {
@@ -282,13 +301,17 @@ void SpeedTracker::PruneLocked(int64_t now) {
 
 WorkerPool::WorkerPool(int limit) : limit_(std::max(1, limit)) {}
 
-WorkerPool::~WorkerPool() {
+WorkerPool::~WorkerPool() { Shutdown(); }
+
+void WorkerPool::Shutdown() {
+  std::vector<std::thread> to_join;
   {
     std::lock_guard<std::mutex> lock(mu_);
     stopping_ = true;
+    to_join.swap(workers_);
   }
   cv_.notify_all();
-  for (auto& worker : workers_) {
+  for (auto& worker : to_join) {
     if (worker.joinable()) worker.join();
   }
 }
@@ -296,6 +319,7 @@ WorkerPool::~WorkerPool() {
 void WorkerPool::SetLimit(int limit) {
   if (limit < 1) limit = 1;
   std::lock_guard<std::mutex> lock(mu_);
+  if (stopping_) return;
   limit_ = limit;
   EnsureWorkersLocked();
   cv_.notify_all();

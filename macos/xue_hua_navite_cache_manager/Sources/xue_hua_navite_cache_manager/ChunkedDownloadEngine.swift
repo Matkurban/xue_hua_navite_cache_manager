@@ -9,8 +9,7 @@ import Foundation
 /// - `URLSession` 代理队列严格串行（`delegateQueue.maxConcurrentOperationCount = 1`），杜绝同一任务 `didReceive data:` 与 `didCompleteWithError` 乱序竞态导致文件损坏；
 /// - 分片工作协程基于 Swift Concurrency `withTaskGroup` + `withCheckedContinuation` 调度，彻底消除 `DispatchSemaphore.wait()` 阻塞 libdispatch 线程池的风险；
 /// - `ConnectionPermitPool` 按缓存键记录等待项，`pauseDownload` / `cancelDownload` 毫秒级唤醒并退出排队请求；
-/// - Chunk 0（首片）中途断流自动交由 `downloadChunkAsync` 从已落盘偏移重试，最多 `maxChunkRetries` 次；
-/// - 首条 `URLSession` 仅在主线程异步初始化，绝不调用 `DispatchQueue.main.sync`。
+/// - Chunk 0（首片）中途断流自动交由 `downloadChunkAsync` 从已落盘偏移重试，最多 `maxChunkRetries` 次。
 internal final class ChunkedDownloadEngine:
   NSObject,
   URLSessionDataDelegate,
@@ -41,11 +40,12 @@ internal final class ChunkedDownloadEngine:
   private let downloadLock = NSLock()
 
   private var inFlightDownloads: [String: InFlightDownload] = [:]
+  private var pendingAfterStop: [String: [() -> Void]] = [:]
   private var streamTaskStates: [Int: StreamTaskState] = [:]
   private var permitKeys: Set<String> = []
   private var maxConcurrentDownloads: Int = 4
   private var inUseDownloadPermits: Int = 0
-  private var pendingDownloadStarts: [(key: String, body: () -> Void)] = []
+  private var pendingDownloadStarts: [(key: String, body: () -> Void, onStop: (Bool) -> Void)] = []
   private let connectionPool = ConnectionPermitPool(maxPermits: 12)
   private var downloadSessionStorage: URLSession?
 
@@ -70,11 +70,45 @@ internal final class ChunkedDownloadEngine:
     downloadSessionStorage?.invalidateAndCancel()
   }
 
-  /// 判断指定缓存键当前是否处于活跃下载状态 / Returns whether `key` currently has an active download.
+  /// 优雅关闭下载引擎、取消全部活跃与排队任务并打破 `URLSession` 强引用环。
+  ///
+  /// Shuts down active/queued downloads and invalidates `URLSession` to break retain cycles.
+  func shutdown() {
+    downloadLock.lock()
+    let flights = inFlightDownloads
+    inFlightDownloads.removeAll()
+    let queuedStarts = pendingDownloadStarts
+    pendingDownloadStarts.removeAll()
+    let afterStop = pendingAfterStop
+    pendingAfterStop.removeAll()
+    permitKeys.removeAll()
+    inUseDownloadPermits = 0
+    streamTaskStates.removeAll()
+    let session = downloadSessionStorage
+    downloadSessionStorage = nil
+    downloadLock.unlock()
+
+    let cancelErr = PigeonError(code: "CANCELED", message: "Cache manager detached", details: "-2")
+    for (key, flight) in flights {
+      flight.canceled = true
+      flight.paused = false
+      Array(flight.activeTasks.values).forEach { $0.cancel() }
+      connectionPool.cancelWaiters(forKey: key)
+      flight.waiters.forEach { $0(.failure(cancelErr)) }
+    }
+    for item in queuedStarts {
+      connectionPool.cancelWaiters(forKey: item.key)
+    }
+    _ = afterStop
+    session?.invalidateAndCancel()
+  }
+
+  /// 判断指定缓存键或磁盘文件名主干当前是否处于活跃下载状态 / Returns whether `key` or stem is active.
   func isKeyActive(_ key: String) -> Bool {
     downloadLock.lock()
     defer { downloadLock.unlock() }
-    return inFlightDownloads[key] != nil
+    if inFlightDownloads[key] != nil { return true }
+    return inFlightDownloads.keys.contains { CacheCryptoAndHttpUtils.safeFileStem($0) == key }
   }
 
   /// 动态更新文件并发上限与全局连接池上限 / Dynamically updates file and global connection concurrency limits.
@@ -104,10 +138,10 @@ internal final class ChunkedDownloadEngine:
     }
   }
 
-  /// 同步无锁取消活跃下载并立即唤醒该键在连接池中的所有等待项。
+  /// 同步无锁取消活跃或排队下载并立即唤醒该键在连接池中的所有等待项。
   ///
-  /// Synchronously cancels an active download and wakes all queued permit waiters for `keyOrUrl`.
-  func cancelDownload(keyOrUrl: String, deletePartial: Bool, cleanupQueue: DispatchQueue) -> Bool {
+  /// Synchronously cancels an active or queued download and wakes all queued permit waiters.
+  func cancelDownload(keyOrUrl: String, deletePartial: Bool) -> Bool {
     let hashedKey = CacheCryptoAndHttpUtils.computeHash(data: Data(keyOrUrl.utf8), algorithm: "sha256")
     downloadLock.lock()
     let matchedKey: String?
@@ -121,26 +155,41 @@ internal final class ChunkedDownloadEngine:
     if let matchedKey, let flight = inFlightDownloads[matchedKey] {
       flight.deletePartialOnCancel = deletePartial
       flight.canceled = true
+      flight.paused = false
       let tasks = Array(flight.activeTasks.values)
+      var queuedCallbacks: [(Bool) -> Void] = []
+      pendingDownloadStarts.removeAll { item in
+        if item.key == matchedKey {
+          queuedCallbacks.append(item.onStop)
+          return true
+        }
+        return false
+      }
       downloadLock.unlock()
       tasks.forEach { $0.cancel() }
       connectionPool.cancelWaiters(forKey: matchedKey)
+      queuedCallbacks.forEach { $0(false) }
       return true
     } else {
       downloadLock.unlock()
       if deletePartial {
-        cleanupQueue.async { [weak self] in
-          self?.storage.deletePartialFiles(forKey: keyOrUrl)
-          self?.storage.deletePartialFiles(forKey: hashedKey)
+        downloadScheduleQueue.async { [weak self] in
+          guard let self else { return }
+          if !self.isKeyActive(keyOrUrl) {
+            self.storage.deletePartialFiles(forKey: keyOrUrl)
+          }
+          if !self.isKeyActive(hashedKey) {
+            self.storage.deletePartialFiles(forKey: hashedKey)
+          }
         }
       }
       return false
     }
   }
 
-  /// 同步无锁暂停活跃下载并立即唤醒该键在连接池中的所有等待项。
+  /// 同步无锁暂停活跃或排队下载并立即唤醒该键在连接池中的所有等待项（忽略已取消任务）。
   ///
-  /// Synchronously pauses an active download and wakes all queued permit waiters for `keyOrUrl`.
+  /// Synchronously pauses an active or queued download (ignoring already-canceled flights).
   func pauseDownload(keyOrUrl: String) -> Bool {
     let hashedKey = CacheCryptoAndHttpUtils.computeHash(data: Data(keyOrUrl.utf8), algorithm: "sha256")
     downloadLock.lock()
@@ -153,11 +202,24 @@ internal final class ChunkedDownloadEngine:
       matchedKey = nil
     }
     if let matchedKey, let flight = inFlightDownloads[matchedKey] {
+      if flight.canceled {
+        downloadLock.unlock()
+        return false
+      }
       flight.paused = true
       let tasks = Array(flight.activeTasks.values)
+      var queuedCallbacks: [(Bool) -> Void] = []
+      pendingDownloadStarts.removeAll { item in
+        if item.key == matchedKey {
+          queuedCallbacks.append(item.onStop)
+          return true
+        }
+        return false
+      }
       downloadLock.unlock()
       tasks.forEach { $0.cancel() }
       connectionPool.cancelWaiters(forKey: matchedKey)
+      queuedCallbacks.forEach { $0(true) }
       return true
     } else {
       downloadLock.unlock()
@@ -215,7 +277,6 @@ internal final class ChunkedDownloadEngine:
     sessionConfig.timeoutIntervalForRequest =
       TimeInterval(max(1, snap.connectTimeoutMs + snap.readTimeoutMs)) / 1000.0
     sessionConfig.timeoutIntervalForResource = 24 * 3600
-
     let delegateQueue = OperationQueue()
     delegateQueue.name = "\(queuePrefix).download-delegate"
     // 严格串行代理回调，防止同一任务的 didReceive data: 乱序并与 didCompleteWithError 竞态关闭 fd
@@ -224,14 +285,18 @@ internal final class ChunkedDownloadEngine:
     return URLSession(configuration: sessionConfig, delegate: self, delegateQueue: delegateQueue)
   }
 
-  private func acquireDownloadPermit(forKey key: String, _ body: @escaping () -> Void) {
+  private func acquireDownloadPermit(
+    forKey key: String,
+    onStop: @escaping (Bool) -> Void,
+    _ body: @escaping () -> Void
+  ) {
     downloadLock.lock()
     if inUseDownloadPermits < maxConcurrentDownloads {
       inUseDownloadPermits += 1
       downloadLock.unlock()
       body()
     } else {
-      pendingDownloadStarts.append((key: key, body: body))
+      pendingDownloadStarts.append((key: key, body: body, onStop: onStop))
       downloadLock.unlock()
     }
   }
@@ -253,6 +318,7 @@ internal final class ChunkedDownloadEngine:
     let flight = inFlightDownloads.removeValue(forKey: key)
     let heldPermit = permitKeys.remove(key) != nil
     let activeTasks = flight.map { Array($0.activeTasks.values) } ?? []
+    let followUps = pendingAfterStop.removeValue(forKey: key) ?? []
     downloadLock.unlock()
 
     activeTasks.forEach { $0.cancel() }
@@ -260,6 +326,11 @@ internal final class ChunkedDownloadEngine:
     flight?.waiters.forEach { $0(outcome) }
     if heldPermit {
       releaseDownloadPermit()
+    }
+    if !followUps.isEmpty {
+      downloadScheduleQueue.async {
+        followUps.forEach { $0() }
+      }
     }
   }
 
@@ -282,7 +353,8 @@ internal final class ChunkedDownloadEngine:
       let existing = req.value(forHTTPHeaderField: k)
       if existing == nil ||
         k.caseInsensitiveCompare("Range") == .orderedSame ||
-        k.caseInsensitiveCompare("If-Range") == .orderedSame
+        k.caseInsensitiveCompare("If-Range") == .orderedSame ||
+        k.caseInsensitiveCompare("Accept-Encoding") == .orderedSame
       {
         req.setValue(v, forHTTPHeaderField: k)
       }
@@ -336,6 +408,15 @@ internal final class ChunkedDownloadEngine:
 
     downloadLock.lock()
     if let flight = inFlightDownloads[key] {
+      if flight.isStopped {
+        var list = pendingAfterStop[key] ?? []
+        list.append { [weak self] in
+          self?.executeDownload(request: request, completion: completion)
+        }
+        pendingAfterStop[key] = list
+        downloadLock.unlock()
+        return
+      }
       flight.waiters.append(completion)
       downloadLock.unlock()
       return
@@ -377,12 +458,18 @@ internal final class ChunkedDownloadEngine:
       chunkSize: effChunkSize
     )
 
-    acquireDownloadPermit(forKey: key) { [weak self] in
+    acquireDownloadPermit(
+      forKey: key,
+      onStop: { [weak self] isPaused in
+        self?.handleStoppedFlight(params: params, isPaused: isPaused)
+      }
+    ) { [weak self] in
       guard let self else { return }
       self.downloadLock.lock()
       self.permitKeys.insert(key)
       let stopped = self.inFlightDownloads[key]?.isStopped ?? true
-      let isPaused = self.inFlightDownloads[key]?.paused ?? false
+      let isCanceled = self.inFlightDownloads[key]?.canceled ?? false
+      let isPaused = !isCanceled && (self.inFlightDownloads[key]?.paused ?? false)
       self.downloadLock.unlock()
       if stopped {
         self.handleStoppedFlight(params: params, isPaused: isPaused)
@@ -441,7 +528,7 @@ internal final class ChunkedDownloadEngine:
     downloadLock.lock()
     defer { downloadLock.unlock() }
     guard let flight = inFlightDownloads[key] else { return (true, false) }
-    return (flight.isStopped, flight.paused)
+    return (flight.isStopped, !flight.canceled && flight.paused)
   }
 
   private func unregisterTask(_ task: URLSessionTask, forKey key: String) {
@@ -459,15 +546,22 @@ internal final class ChunkedDownloadEngine:
     connectionPool.cancelWaiters(forKey: key)
   }
 
-  private func sleepInterruptibleAsync(delayMs: Int64, key: String) async {
+  private func sleepInterruptibleAsync(
+    delayMs: Int64,
+    key: String,
+    shouldStop: () -> Bool = { false }
+  ) async {
     var remaining = delayMs
-    while remaining > 0 && !isFlightStopped(key).stopped {
+    while remaining > 0 && !isFlightStopped(key).stopped && !shouldStop() {
       let slice = min(Int64(50), remaining)
       try? await Task.sleep(nanoseconds: UInt64(slice) * 1_000_000)
       remaining -= slice
     }
   }
 
+  /// 执行单个流式 HTTP 请求（串行 `URLSessionDataDelegate`）。
+  ///
+  /// Executes a single HTTP request using serial `URLSessionDataDelegate`.
   private func runStreamRequest(
     session: URLSession,
     key: String,
@@ -531,7 +625,7 @@ internal final class ChunkedDownloadEngine:
       return
     }
 
-    // 1. 优先检查有效磁盘断点（即使 forceRefresh == true 也优先复用断点，远端变更由 If-Range 兜底）
+    // 1. 优先检查有效磁盘断点
     if params.enableChunked && params.enableResumable {
       let snap = config.snapshot()
       let ttlMs = snap.incompleteDownloadTtlSeconds * 1000
@@ -622,17 +716,22 @@ internal final class ChunkedDownloadEngine:
 
     enum ProbeOutcome {
       case handedOffToChunked(PartialDownloadMeta, URL, Int32, Chunk0CompletionBridge)
-      case fallbackSingleGET
+      case fallbackSingleGET(dropExistingRecord: Bool)
       case finished
     }
 
     let probeOutcome: ProbeOutcome = await withCheckedContinuation { probeCont in
+      let resumeLock = NSLock()
       var probeContResumed = false
       func resumeProbeOnce(_ value: ProbeOutcome) {
-        if !probeContResumed {
-          probeContResumed = true
-          probeCont.resume(returning: value)
+        resumeLock.lock()
+        guard !probeContResumed else {
+          resumeLock.unlock()
+          return
         }
+        probeContResumed = true
+        resumeLock.unlock()
+        probeCont.resume(returning: value)
       }
 
       var probeStatus = 0
@@ -641,6 +740,8 @@ internal final class ChunkedDownloadEngine:
       var singleFd: Int32 = -1
       var singleBytesWritten: Int64 = 0
       var singleExpectedTotal: Int64 = -1
+      var singleOpenError: Error?
+      var singleWriteError: Error?
       var lastProgressMs: Int64 = 0
       let speedTracker = SpeedTracker(initialBytes: 0)
 
@@ -671,14 +772,29 @@ internal final class ChunkedDownloadEngine:
           }
           if probeStatus == 200 {
             singleExpectedTotal = httpResp.expectedContentLength
+            let stem = CacheCryptoAndHttpUtils.safeFileStem(params.key)
             let tmp = self.storage.getCacheRootURL()
-              .appendingPathComponent("\(params.key).\(UUID().uuidString).tmp")
+              .appendingPathComponent("\(stem).\(UUID().uuidString).tmp")
             singleTempURL = tmp
             singleFd = Darwin.open(tmp.path, O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR)
-            allow(singleFd >= 0 ? .allow : .cancel)
+            if singleFd < 0 {
+              singleOpenError = PigeonError(
+                code: "DISK_WRITE_ERROR",
+                message: "Failed to open temporary file",
+                details: "\(errno)"
+              )
+              allow(.cancel)
+              return
+            }
+            allow(.allow)
             return
           }
           if probeStatus == 206 {
+            let contentEncoding = httpResp.value(forHTTPHeaderField: "Content-Encoding")
+            if let ce = contentEncoding, !ce.isEmpty, ce.caseInsensitiveCompare("identity") != .orderedSame {
+              allow(.cancel)
+              return
+            }
             guard let parsed = CacheCryptoAndHttpUtils.parseContentRange(
               httpResp.value(forHTTPHeaderField: "Content-Range")
             ), parsed.start == 0 else {
@@ -687,11 +803,21 @@ internal final class ChunkedDownloadEngine:
             }
             if parsed.end + 1 >= parsed.total {
               singleExpectedTotal = parsed.total
+              let stem = CacheCryptoAndHttpUtils.safeFileStem(params.key)
               let tmp = self.storage.getCacheRootURL()
-                .appendingPathComponent("\(params.key).\(UUID().uuidString).tmp")
+                .appendingPathComponent("\(stem).\(UUID().uuidString).tmp")
               singleTempURL = tmp
               singleFd = Darwin.open(tmp.path, O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR)
-              allow(singleFd >= 0 ? .allow : .cancel)
+              if singleFd < 0 {
+                singleOpenError = PigeonError(
+                  code: "DISK_WRITE_ERROR",
+                  message: "Failed to open temporary file",
+                  details: "\(errno)"
+                )
+                allow(.cancel)
+                return
+              }
+              allow(.allow)
               return
             }
 
@@ -699,6 +825,11 @@ internal final class ChunkedDownloadEngine:
             let fd = Darwin.open(partialURL.path, O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR)
             if fd < 0 || Darwin.ftruncate(fd, off_t(parsed.total)) != 0 {
               if fd >= 0 { Darwin.close(fd) }
+              singleOpenError = PigeonError(
+                code: "DISK_WRITE_ERROR",
+                message: "Failed to preallocate partial file",
+                details: "\(errno)"
+              )
               allow(.cancel)
               return
             }
@@ -736,6 +867,7 @@ internal final class ChunkedDownloadEngine:
         onData: { [weak self] data in
           guard let self else { return }
           if chunkedMode, let meta = chunkedMeta, chunkedFd >= 0 {
+            guard chunk0WriteError == nil else { return }
             let chunk0 = meta.chunks[0]
             let remaining = max(0, chunk0.length - chunk0Offset)
             let toWrite = min(Int64(data.count), remaining)
@@ -746,11 +878,13 @@ internal final class ChunkedDownloadEngine:
                 chunk0.setDownloaded(chunk0Offset)
               } else {
                 chunk0WriteError = NSError(domain: "DISK_WRITE_ERROR", code: Int(errno))
+                self.cancelAllActiveTasks(forKey: params.key)
               }
             }
             return
           }
           if singleFd >= 0 {
+            guard singleWriteError == nil else { return }
             if CacheCryptoAndHttpUtils.pwriteAll(fd: singleFd, data: data, offset: singleBytesWritten) {
               singleBytesWritten += Int64(data.count)
               let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -772,6 +906,13 @@ internal final class ChunkedDownloadEngine:
                   false
                 )
               }
+            } else {
+              singleWriteError = PigeonError(
+                code: "DISK_WRITE_ERROR",
+                message: "Disk write failed while streaming response",
+                details: "\(errno)"
+              )
+              self.cancelAllActiveTasks(forKey: params.key)
             }
           }
         },
@@ -805,8 +946,11 @@ internal final class ChunkedDownloadEngine:
           }
 
           if probeStatus == 304, let existing = params.existingRecord {
-            self.complete304Revalidated(params: params, existing: existing, response: probeResp)
-            resumeProbeOnce(.finished)
+            if self.complete304Revalidated(params: params, existing: existing, response: probeResp) {
+              resumeProbeOnce(.finished)
+            } else {
+              resumeProbeOnce(.fallbackSingleGET(dropExistingRecord: true))
+            }
             return
           }
 
@@ -814,8 +958,9 @@ internal final class ChunkedDownloadEngine:
             if CacheCryptoAndHttpUtils.isZeroLengthContentRange(
               probeResp?.value(forHTTPHeaderField: "Content-Range")
             ) {
+              let stem = CacheCryptoAndHttpUtils.safeFileStem(params.key)
               let emptyTmp = self.storage.getCacheRootURL()
-                .appendingPathComponent("\(params.key).\(UUID().uuidString).tmp")
+                .appendingPathComponent("\(stem).\(UUID().uuidString).tmp")
               try? Data().write(to: emptyTmp)
               self.commitFileToCache(
                 params: params,
@@ -829,17 +974,47 @@ internal final class ChunkedDownloadEngine:
                 usedChunked: false,
                 resumedFromPartial: false,
                 chunkCount: 1,
-                threadsUsed: 1
+                threadsUsed: 1,
+                cleanupPartialMeta: false
               )
               resumeProbeOnce(.finished)
               return
             }
-            resumeProbeOnce(.fallbackSingleGET)
+            resumeProbeOnce(.fallbackSingleGET(dropExistingRecord: false))
+            return
+          }
+
+          if let openError = singleOpenError {
+            if let tmp = singleTempURL { try? FileManager.default.removeItem(at: tmp) }
+            self.handleDownloadFailure(params: params, error: openError, httpStatus: nil)
+            resumeProbeOnce(.finished)
+            return
+          }
+
+          if let writeError = singleWriteError {
+            if let tmp = singleTempURL { try? FileManager.default.removeItem(at: tmp) }
+            self.handleDownloadFailure(params: params, error: writeError, httpStatus: nil)
+            resumeProbeOnce(.finished)
             return
           }
 
           if probeStatus == 206 && singleTempURL == nil {
-            resumeProbeOnce(.fallbackSingleGET)
+            resumeProbeOnce(.fallbackSingleGET(dropExistingRecord: false))
+            return
+          }
+
+          if probeStatus > 0 && !(200...299).contains(probeStatus) {
+            if let tmp = singleTempURL { try? FileManager.default.removeItem(at: tmp) }
+            self.handleDownloadFailure(
+              params: params,
+              error: PigeonError(
+                code: "HTTP_ERROR",
+                message: "HTTP \(probeStatus) for \(params.urlString)",
+                details: "\(probeStatus)"
+              ),
+              httpStatus: probeStatus
+            )
+            resumeProbeOnce(.finished)
             return
           }
 
@@ -849,6 +1024,21 @@ internal final class ChunkedDownloadEngine:
               params: params,
               error: error,
               httpStatus: probeStatus > 0 ? probeStatus : nil
+            )
+            resumeProbeOnce(.finished)
+            return
+          }
+
+          if singleExpectedTotal >= 0 && singleBytesWritten != singleExpectedTotal {
+            if let tmp = singleTempURL { try? FileManager.default.removeItem(at: tmp) }
+            self.handleDownloadFailure(
+              params: params,
+              error: PigeonError(
+                code: "NETWORK_ERROR",
+                message: "Truncated response: expected \(singleExpectedTotal) bytes, got \(singleBytesWritten)",
+                details: nil
+              ),
+              httpStatus: probeStatus
             )
             resumeProbeOnce(.finished)
             return
@@ -881,7 +1071,8 @@ internal final class ChunkedDownloadEngine:
             usedChunked: false,
             resumedFromPartial: false,
             chunkCount: 1,
-            threadsUsed: 1
+            threadsUsed: 1,
+            cleanupPartialMeta: false
           )
           resumeProbeOnce(.finished)
         }
@@ -891,8 +1082,30 @@ internal final class ChunkedDownloadEngine:
     switch probeOutcome {
     case .finished:
       return
-    case .fallbackSingleGET:
-      await runSingleStreamGET(params: params, session: session)
+    case .fallbackSingleGET(let dropExistingRecord):
+      let nextParams = dropExistingRecord
+        ? DownloadParams(
+            startMs: params.startMs,
+            urlString: params.urlString,
+            requestURL: params.requestURL,
+            key: params.key,
+            tag: params.tag,
+            fileExtension: params.fileExtension,
+            headers: params.headers,
+            ttlOverride: params.ttlOverride,
+            forceRefresh: params.forceRefresh,
+            fallbackToCacheOnError: params.fallbackToCacheOnError,
+            pinned: params.pinned,
+            checksumAlgorithm: params.checksumAlgorithm,
+            expectedChecksum: params.expectedChecksum,
+            existingRecord: nil,
+            enableChunked: params.enableChunked,
+            enableResumable: params.enableResumable,
+            threads: params.threads,
+            chunkSize: params.chunkSize
+          )
+        : params
+      await runSingleStreamGET(params: nextParams, session: session)
       return
     case .handedOffToChunked(let meta, let partialURL, let fd, let chunk0Bridge):
       await runChunkedWorkers(
@@ -1108,9 +1321,11 @@ internal final class ChunkedDownloadEngine:
           let statusCode: Int
           let error: Error?
           let mutated: Bool
+          let isDiskWriteError: Bool
         }
 
         let attemptResult: AttemptResult = await withCheckedContinuation { cont in
+          let contLock = NSLock()
           var statusCode = 0
           var chunkErr: Error?
           var mutated = false
@@ -1129,17 +1344,30 @@ internal final class ChunkedDownloadEngine:
                 return
               }
               if statusCode == 206 {
-                if let cr = CacheCryptoAndHttpUtils.parseContentRange(
-                  resp.value(forHTTPHeaderField: "Content-Range")
-                ), cr.total != meta.totalBytes {
+                let ce = resp.value(forHTTPHeaderField: "Content-Encoding")
+                if let ce, !ce.isEmpty, ce.caseInsensitiveCompare("identity") != .orderedSame {
                   mutated = true
                   allow(.cancel)
                   return
                 }
-                let respETag = resp.value(forHTTPHeaderField: "ETag")
-                if CacheCryptoAndHttpUtils.isStrongETag(meta.eTag) &&
-                  CacheCryptoAndHttpUtils.isStrongETag(respETag) &&
-                  respETag != meta.eTag
+                guard let cr = CacheCryptoAndHttpUtils.parseContentRange(
+                  resp.value(forHTTPHeaderField: "Content-Range")
+                ), cr.start == rangeStart, cr.end >= rangeStart, cr.total == meta.totalBytes else {
+                  mutated = true
+                  allow(.cancel)
+                  return
+                }
+                if let expectedETag = meta.eTag, !expectedETag.isEmpty,
+                   let respETag = resp.value(forHTTPHeaderField: "ETag"), !respETag.isEmpty,
+                   respETag != expectedETag
+                {
+                  mutated = true
+                  allow(.cancel)
+                  return
+                }
+                if let expectedLm = meta.lastModified, !expectedLm.isEmpty,
+                   let respLm = resp.value(forHTTPHeaderField: "Last-Modified"), !respLm.isEmpty,
+                   respLm != expectedLm
                 {
                   mutated = true
                   allow(.cancel)
@@ -1150,7 +1378,8 @@ internal final class ChunkedDownloadEngine:
               }
               allow(.cancel)
             },
-            onData: { data in
+            onData: { [weak self] data in
+              guard chunkErr == nil else { return }
               let curDownloaded = chunk.getDownloaded()
               let remaining = max(0, chunk.length - curDownloaded)
               let toWrite = min(Int64(data.count), remaining)
@@ -1167,18 +1396,25 @@ internal final class ChunkedDownloadEngine:
                   }
                 } else {
                   chunkErr = NSError(domain: "DISK_WRITE_ERROR", code: Int(errno))
+                  self?.cancelAllActiveTasks(forKey: params.key)
                 }
               }
             },
             onComplete: { err in
-              if !resumed {
-                resumed = true
-                cont.resume(returning: AttemptResult(
-                  statusCode: statusCode,
-                  error: chunkErr ?? err,
-                  mutated: mutated
-                ))
+              contLock.lock()
+              guard !resumed else {
+                contLock.unlock()
+                return
               }
+              resumed = true
+              contLock.unlock()
+              let diskErr = chunkErr != nil
+              cont.resume(returning: AttemptResult(
+                statusCode: statusCode,
+                error: chunkErr ?? err,
+                mutated: mutated,
+                isDiskWriteError: diskErr
+              ))
             }
           )
         }
@@ -1189,7 +1425,13 @@ internal final class ChunkedDownloadEngine:
           return
         }
 
-        if isFlightStopped(params.key).stopped { return }
+        if isFlightStopped(params.key).stopped || coord.isAborted() { return }
+
+        if attemptResult.isDiskWriteError, let diskErr = attemptResult.error {
+          coord.setFatalErrorIfNil(diskErr)
+          cancelAllActiveTasks(forKey: params.key)
+          return
+        }
 
         if attemptResult.error == nil && attemptResult.statusCode == 206 && chunk.isComplete {
           flushMeta(force: true)
@@ -1204,17 +1446,31 @@ internal final class ChunkedDownloadEngine:
         if recoverable && attempt < maxRetries {
           let delayMs = min(Int64(10000), baseDelay * Int64(1 << min(attempt, 10)))
           attempt += 1
-          await sleepInterruptibleAsync(delayMs: delayMs, key: params.key)
+          await sleepInterruptibleAsync(
+            delayMs: delayMs,
+            key: params.key,
+            shouldStop: { coord.isAborted() }
+          )
           continue
         }
 
-        coord.setFatalErrorIfNil(
-          attemptResult.error ?? PigeonError(
-            code: "HTTP_ERROR",
-            message: "Chunk \(chunk.index) failed with HTTP \(attemptResult.statusCode)",
-            details: "\(attemptResult.statusCode)"
+        if attemptResult.statusCode > 0 && attemptResult.statusCode != 206 {
+          coord.setFatalErrorIfNil(
+            PigeonError(
+              code: "HTTP_ERROR",
+              message: "Chunk \(chunk.index) failed with HTTP \(attemptResult.statusCode)",
+              details: "\(attemptResult.statusCode)"
+            )
           )
-        )
+        } else {
+          coord.setFatalErrorIfNil(
+            attemptResult.error ?? PigeonError(
+              code: "HTTP_ERROR",
+              message: "Chunk \(chunk.index) failed with HTTP \(attemptResult.statusCode)",
+              details: "\(attemptResult.statusCode)"
+            )
+          )
+        }
         cancelAllActiveTasks(forKey: params.key)
         return
       }
@@ -1222,7 +1478,7 @@ internal final class ChunkedDownloadEngine:
 
     func runWorkerLoop() async {
       while true {
-        if isFlightStopped(params.key).stopped { return }
+        if isFlightStopped(params.key).stopped || coord.isAborted() { return }
         guard let nextChunk = coord.popNextChunkAndTrackActive() else {
           return
         }
@@ -1250,8 +1506,7 @@ internal final class ChunkedDownloadEngine:
         group.addTask {
           let c0Err = await chunk0Waiter()
           let chunk0 = meta.chunks[0]
-          // 若首片探针中途断流且未暂停/取消/发生磁盘错，交由分片重试逻辑从已落盘偏移续传
-          if !chunk0.isComplete && !self.isFlightStopped(params.key).stopped {
+          if !chunk0.isComplete && !self.isFlightStopped(params.key).stopped && !coord.isAborted() {
             let isDiskWriteErr = (c0Err as NSError?)?.domain == "DISK_WRITE_ERROR"
             if isDiskWriteErr, let c0Err {
               coord.setFatalErrorIfNil(c0Err)
@@ -1333,11 +1588,8 @@ internal final class ChunkedDownloadEngine:
       usedChunked: totalChunks > 1,
       resumedFromPartial: isResumed,
       chunkCount: totalChunks,
-      threadsUsed: max(1, coord.getPeakWorkerCount())
-    )
-    try? FileManager.default.removeItem(at: storage.getPartialMetaURL(forKey: params.key))
-    try? FileManager.default.removeItem(
-      at: storage.getCacheRootURL().appendingPathComponent("\(params.key).partial.meta.tmp")
+      threadsUsed: max(1, coord.getPeakWorkerCount()),
+      cleanupPartialMeta: true
     )
   }
 
@@ -1356,21 +1608,28 @@ internal final class ChunkedDownloadEngine:
       extraHeaders: extraHeaders
     )
 
-    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+    let needsFreshRetry: Bool = await withCheckedContinuation { cont in
+      let contLock = NSLock()
       var status = 0
       var respRef: HTTPURLResponse?
       var tmpURL: URL?
       var fd: Int32 = -1
       var written: Int64 = 0
       var expectedTotal: Int64 = -1
+      var openError: Error?
+      var writeError: Error?
       var lastProgressMs: Int64 = 0
       let speedTracker = SpeedTracker(initialBytes: 0)
       var resumed = false
-      func finishOnce() {
-        if !resumed {
-          resumed = true
-          cont.resume()
+      func finishOnce(_ retryWithoutExisting: Bool = false) {
+        contLock.lock()
+        guard !resumed else {
+          contLock.unlock()
+          return
         }
+        resumed = true
+        contLock.unlock()
+        cont.resume(returning: retryWithoutExisting)
       }
 
       self.runStreamRequest(
@@ -1390,14 +1649,24 @@ internal final class ChunkedDownloadEngine:
             return
           }
           expectedTotal = resp.expectedContentLength
+          let stem = CacheCryptoAndHttpUtils.safeFileStem(params.key)
           let tmp = self.storage.getCacheRootURL()
-            .appendingPathComponent("\(params.key).\(UUID().uuidString).tmp")
+            .appendingPathComponent("\(stem).\(UUID().uuidString).tmp")
           tmpURL = tmp
           fd = Darwin.open(tmp.path, O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR)
-          allow(fd >= 0 ? .allow : .cancel)
+          if fd < 0 {
+            openError = PigeonError(
+              code: "DISK_WRITE_ERROR",
+              message: "Failed to open temporary file",
+              details: "\(errno)"
+            )
+            allow(.cancel)
+            return
+          }
+          allow(.allow)
         },
         onData: { [weak self] data in
-          guard let self, fd >= 0 else { return }
+          guard let self, fd >= 0, writeError == nil else { return }
           if CacheCryptoAndHttpUtils.pwriteAll(fd: fd, data: data, offset: written) {
             written += Int64(data.count)
             let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -1419,6 +1688,13 @@ internal final class ChunkedDownloadEngine:
                 false
               )
             }
+          } else {
+            writeError = PigeonError(
+              code: "DISK_WRITE_ERROR",
+              message: "Disk write failed while streaming response",
+              details: "\(errno)"
+            )
+            self.cancelAllActiveTasks(forKey: params.key)
           }
         },
         onComplete: { [weak self] error in
@@ -1435,7 +1711,36 @@ internal final class ChunkedDownloadEngine:
             return
           }
           if status == 304, let existing = params.existingRecord {
-            self.complete304Revalidated(params: params, existing: existing, response: respRef)
+            if self.complete304Revalidated(params: params, existing: existing, response: respRef) {
+              finishOnce(false)
+            } else {
+              finishOnce(true)
+            }
+            return
+          }
+          if let openErr = openError {
+            if let tmp = tmpURL { try? FileManager.default.removeItem(at: tmp) }
+            self.handleDownloadFailure(params: params, error: openErr, httpStatus: nil)
+            finishOnce()
+            return
+          }
+          if let writeErr = writeError {
+            if let tmp = tmpURL { try? FileManager.default.removeItem(at: tmp) }
+            self.handleDownloadFailure(params: params, error: writeErr, httpStatus: nil)
+            finishOnce()
+            return
+          }
+          if status > 0 && !(200...299).contains(status) {
+            if let tmp = tmpURL { try? FileManager.default.removeItem(at: tmp) }
+            self.handleDownloadFailure(
+              params: params,
+              error: PigeonError(
+                code: "HTTP_ERROR",
+                message: "HTTP \(status) for \(params.urlString)",
+                details: "\(status)"
+              ),
+              httpStatus: status
+            )
             finishOnce()
             return
           }
@@ -1445,6 +1750,20 @@ internal final class ChunkedDownloadEngine:
               params: params,
               error: error,
               httpStatus: status > 0 ? status : nil
+            )
+            finishOnce()
+            return
+          }
+          if expectedTotal >= 0 && written != expectedTotal {
+            if let tmp = tmpURL { try? FileManager.default.removeItem(at: tmp) }
+            self.handleDownloadFailure(
+              params: params,
+              error: PigeonError(
+                code: "NETWORK_ERROR",
+                message: "Truncated response: expected \(expectedTotal) bytes, got \(written)",
+                details: nil
+              ),
+              httpStatus: status
             )
             finishOnce()
             return
@@ -1475,19 +1794,45 @@ internal final class ChunkedDownloadEngine:
             usedChunked: false,
             resumedFromPartial: false,
             chunkCount: 1,
-            threadsUsed: 1
+            threadsUsed: 1,
+            cleanupPartialMeta: false
           )
           finishOnce()
         }
       )
     }
+
+    if needsFreshRetry {
+      let freshParams = DownloadParams(
+        startMs: params.startMs,
+        urlString: params.urlString,
+        requestURL: params.requestURL,
+        key: params.key,
+        tag: params.tag,
+        fileExtension: params.fileExtension,
+        headers: params.headers,
+        ttlOverride: params.ttlOverride,
+        forceRefresh: params.forceRefresh,
+        fallbackToCacheOnError: params.fallbackToCacheOnError,
+        pinned: params.pinned,
+        checksumAlgorithm: params.checksumAlgorithm,
+        expectedChecksum: params.expectedChecksum,
+        existingRecord: nil,
+        enableChunked: params.enableChunked,
+        enableResumable: params.enableResumable,
+        threads: params.threads,
+        chunkSize: params.chunkSize
+      )
+      await runSingleStreamGET(params: freshParams, session: session)
+    }
   }
 
+  @discardableResult
   private func complete304Revalidated(
     params: DownloadParams,
     existing: CacheRecord,
     response: HTTPURLResponse?
-  ) {
+  ) -> Bool {
     let snap = config.snapshot()
     let now = Int64(Date().timeIntervalSince1970 * 1000)
     let cacheControl = response?.value(forHTTPHeaderField: "Cache-Control")
@@ -1495,7 +1840,7 @@ internal final class ChunkedDownloadEngine:
       ?? (snap.respectHttpCacheHeaders ? CacheCryptoAndHttpUtils.parseMaxAgeSeconds(cacheControl) : nil)
       ?? snap.defaultTtlSeconds
 
-    let wireEntry = storage.updateAfter304(
+    guard let wireEntry = storage.updateAfter304(
       key: params.key,
       existing: existing,
       now: now,
@@ -1504,7 +1849,9 @@ internal final class ChunkedDownloadEngine:
       newLastModified: response?.value(forHTTPHeaderField: "Last-Modified"),
       tag: params.tag,
       pinned: params.pinned
-    )
+    ) else {
+      return false
+    }
     emitProgress(
       params.key,
       params.urlString,
@@ -1535,6 +1882,7 @@ internal final class ChunkedDownloadEngine:
         )
       )
     )
+    return true
   }
 
   private func commitFileToCache(
@@ -1548,7 +1896,8 @@ internal final class ChunkedDownloadEngine:
     usedChunked: Bool,
     resumedFromPartial: Bool,
     chunkCount: Int,
-    threadsUsed: Int
+    threadsUsed: Int,
+    cleanupPartialMeta: Bool
   ) {
     let byteCount =
       (try? FileManager.default.attributesOfItem(atPath: sourceFileURL.path)[.size] as? NSNumber)?
@@ -1598,20 +1947,47 @@ internal final class ChunkedDownloadEngine:
       mimeType: contentType,
       explicitExtension: params.fileExtension
     )
-    let destURL = storage.getCacheRootURL().appendingPathComponent("\(params.key).\(ext)")
-    do {
-      if FileManager.default.fileExists(atPath: destURL.path) {
-        try FileManager.default.removeItem(at: destURL)
+    let stem = CacheCryptoAndHttpUtils.safeFileStem(params.key)
+    let destURL = storage.getCacheRootURL().appendingPathComponent("\(stem).\(ext)")
+    if Darwin.rename(sourceFileURL.path, destURL.path) != 0 {
+      let errCode = errno
+      try? FileManager.default.removeItem(at: sourceFileURL)
+      if cleanupPartialMeta {
+        storage.deletePartialFiles(forKey: params.key)
       }
-      try FileManager.default.moveItem(at: sourceFileURL, to: destURL)
-    } catch {
+      emitProgress(
+        params.key,
+        params.urlString,
+        .failed,
+        0,
+        -1,
+        nil,
+        "Atomic rename failed (errno \(errCode))",
+        0,
+        0,
+        0,
+        0,
+        false,
+        false
+      )
       finishInFlight(
         key: params.key,
         outcome: .failure(
-          PigeonError(code: "DISK_WRITE_ERROR", message: error.localizedDescription, details: "-4")
+          PigeonError(
+            code: "DISK_WRITE_ERROR",
+            message: "Atomic rename failed (errno \(errCode))",
+            details: "-4"
+          )
         )
       )
       return
+    }
+
+    if cleanupPartialMeta {
+      try? FileManager.default.removeItem(at: storage.getPartialMetaURL(forKey: params.key))
+      try? FileManager.default.removeItem(
+        at: storage.getCacheRootURL().appendingPathComponent("\(stem).partial.meta.tmp")
+      )
     }
 
     let snap = config.snapshot()
@@ -1671,14 +2047,33 @@ internal final class ChunkedDownloadEngine:
   }
 
   private func handleDownloadFailure(params: DownloadParams, error: Error, httpStatus: Int?) {
-    if params.fallbackToCacheOnError, let existing = params.existingRecord,
+    let isChecksumMismatch = (error as? PigeonError)?.code == "CHECKSUM_MISMATCH"
+    if !isChecksumMismatch,
+       params.fallbackToCacheOnError,
+       let existing = params.existingRecord,
        FileManager.default.fileExists(atPath: existing.filePath)
     {
+      let fallbackWire = existing.toWire()
+      emitProgress(
+        params.key,
+        params.urlString,
+        .cacheHit,
+        fallbackWire.sizeBytes,
+        fallbackWire.sizeBytes,
+        fallbackWire.filePath,
+        nil,
+        0,
+        0,
+        1,
+        1,
+        false,
+        false
+      )
       finishInFlight(
         key: params.key,
         outcome: .success(
           WireCacheFetchResult(
-            entry: existing.toWire(),
+            entry: fallbackWire,
             source: .staleCacheFallback,
             httpStatusCode: httpStatus.map { Int64($0) },
             elapsedMs: Int64(Date().timeIntervalSince1970 * 1000) - params.startMs,

@@ -137,5 +137,63 @@ TEST(XueHuaNaviteCacheManagerPlugin, PartialDownloadMetaAndPermitLimiter) {
   EXPECT_EQ(limiter.ActiveCount(), 0);
 }
 
+TEST(XueHuaNaviteCacheManagerPlugin, SafeFileStemAndSubdirectorySanitization) {
+  EXPECT_EQ(SafeFileStem("avatar_123-ok"), "avatar_123-ok");
+
+  const std::string traversal = SafeFileStem("../../etc/passwd");
+  EXPECT_EQ(traversal.rfind("k_", 0), 0u);
+  EXPECT_EQ(traversal.size(), 66u);
+
+  for (const std::string& reserved :
+       {"cache_index_v1", "CON", "prn", "Aux", "nul", "COM1", "lpt9"}) {
+    const std::string hashed = SafeFileStem(reserved);
+    EXPECT_EQ(hashed.rfind("k_", 0), 0u);
+    EXPECT_EQ(hashed.size(), 66u);
+  }
+
+  EXPECT_EQ(SanitizeCacheSubdirectory("custom_cache_dir"), "custom_cache_dir");
+  for (const std::string& invalid :
+       {"", " ", ".", "..", "../escape", "a/b", "a\\b", "C:drive"}) {
+    EXPECT_EQ(SanitizeCacheSubdirectory(invalid), "xue_hua_network_cache");
+  }
+}
+
+TEST(XueHuaNaviteCacheManagerPlugin,
+     ExtensionRangeMaxAgeAndSiblingStopHardening) {
+  EXPECT_EQ(InferExtension("https://example.com/a", "image/png", ".WEBP"),
+            "webp");
+  EXPECT_EQ(InferExtension("https://example.com/a.png", "image/jpeg", "../sh"),
+            "png");
+  EXPECT_EQ(InferExtension("https://example.com/noext", "", "bad/ext"), "bin");
+
+  EXPECT_FALSE(ParseContentRange("bytes 0-100/100").has_value());
+  EXPECT_FALSE(ParseContentRange("bytes 0-105/100").has_value());
+
+  EXPECT_FALSE(ParseMaxAgeSeconds("public, s-maxage=999").has_value());
+  auto max_age = ParseMaxAgeSeconds("public, s-maxage=999, max-age = 60");
+  ASSERT_TRUE(max_age.has_value());
+  EXPECT_EQ(*max_age, 60);
+
+  ConnectionPermitLimiter limiter(1);
+  auto holder = std::make_shared<DownloadControl>();
+  EXPECT_TRUE(limiter.Acquire(holder));
+
+  auto waiter_ctrl = std::make_shared<DownloadControl>();
+  std::atomic<bool> sibling_failed{false};
+  std::atomic<bool> acquired{true};
+  std::thread waiter([&]() {
+    acquired.store(limiter.Acquire(waiter_ctrl, [&]() {
+      return sibling_failed.load(std::memory_order_acquire);
+    }));
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(25));
+  sibling_failed.store(true, std::memory_order_release);
+  limiter.NotifyAll();
+  waiter.join();
+  EXPECT_FALSE(acquired.load());
+  limiter.Release();
+  EXPECT_EQ(limiter.ActiveCount(), 0);
+}
+
 }  // namespace test
 }  // namespace xue_hua_navite_cache_manager

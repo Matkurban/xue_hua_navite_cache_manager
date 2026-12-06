@@ -49,7 +49,7 @@ internal final class CacheConfig: @unchecked Sendable {
   private var maxEntries: Int = 20000
   private var defaultTtlSeconds: Int64 = 7 * 24 * 3600
   private var evictionPolicy: String = "lru"
-  private var cacheSubdirectory: String = "xue_hua_network_cache"
+  private var cacheSubdirectory: String = CacheCryptoAndHttpUtils.defaultCacheSubdirectory
   private var maxConcurrentDownloads: Int = 4
   private var connectTimeoutMs: Int = 15000
   private var readTimeoutMs: Int = 30000
@@ -102,35 +102,43 @@ internal final class CacheConfig: @unchecked Sendable {
     return cacheSubdirectory
   }
 
-  /// 应用 Pigeon 传输层配置对象并返回变更摘要 / Applies a Pigeon wire config and returns structural diffs.
+  /// 更新已净化的缓存子目录名 / Updates the sanitized active cache subdirectory name.
+  func setSubdirectory(_ subdirectory: String) {
+    lock.lock()
+    cacheSubdirectory = CacheCryptoAndHttpUtils.sanitizeCacheSubdirectory(subdirectory)
+    lock.unlock()
+  }
+
+  /// 应用 Pigeon 传输层配置对象并返回变更摘要（子目录由调用方在旧目录刷盘后再切换）。
+  ///
+  /// Applies a Pigeon wire config and returns structural diffs; subdirectory updates are
+  /// deferred until the caller flushes the previous directory index.
   func applyWireConfig(_ wire: WireCacheManagerConfig) -> ApplyResult {
     lock.lock()
     defer { lock.unlock() }
     let prevSubdir = cacheSubdirectory
-    let trimmedSubdir = wire.cacheSubdirectory.trimmingCharacters(in: .whitespaces)
-    let nextSubdir = trimmedSubdir.isEmpty ? prevSubdir : trimmedSubdir
+    let nextSubdir = CacheCryptoAndHttpUtils.sanitizeCacheSubdirectory(wire.cacheSubdirectory)
 
-    maxDiskCacheBytes = wire.maxDiskCacheBytes
-    maxEntries = max(1, Int(wire.maxEntries))
-    defaultTtlSeconds = wire.defaultTtlSeconds
+    maxDiskCacheBytes = max(1, wire.maxDiskCacheBytes)
+    maxEntries = max(1, Int(min(wire.maxEntries, Int64(Int.max))))
+    defaultTtlSeconds = max(0, wire.defaultTtlSeconds)
     evictionPolicy = wire.evictionPolicy.wireString
-    cacheSubdirectory = nextSubdir
-    maxConcurrentDownloads = max(1, Int(wire.maxConcurrentDownloads))
-    connectTimeoutMs = max(1, Int(wire.connectTimeoutMs))
-    readTimeoutMs = max(1, Int(wire.readTimeoutMs))
+    maxConcurrentDownloads = max(1, Int(min(wire.maxConcurrentDownloads, Int64(Int.max))))
+    connectTimeoutMs = max(1, Int(min(wire.connectTimeoutMs, Int64(Int.max))))
+    readTimeoutMs = max(1, Int(min(wire.readTimeoutMs, Int64(Int.max))))
     defaultHeaders = wire.defaultHeaders
     respectHttpCacheHeaders = wire.respectHttpCacheHeaders
     autoTrimOnWrite = wire.autoTrimOnWrite
 
     enableChunkedDownload = wire.enableChunkedDownload
-    chunkDownloadThreads = max(1, Int(wire.chunkDownloadThreads))
+    chunkDownloadThreads = max(1, Int(min(wire.chunkDownloadThreads, Int64(Int.max))))
     minChunkedDownloadBytes = max(1, wire.minChunkedDownloadBytes)
     chunkSizeBytes = max(64 * 1024, wire.chunkSizeBytes)
     enableResumableDownload = wire.enableResumableDownload
-    maxChunkRetries = max(0, Int(wire.maxChunkRetries))
+    maxChunkRetries = max(0, Int(min(wire.maxChunkRetries, Int64(Int.max))))
     chunkRetryDelayMs = max(0, wire.chunkRetryDelayMs)
     incompleteDownloadTtlSeconds = max(0, wire.incompleteDownloadTtlSeconds)
-    maxTotalDownloadConnections = max(1, Int(wire.maxTotalDownloadConnections))
+    maxTotalDownloadConnections = max(1, Int(min(wire.maxTotalDownloadConnections, Int64(Int.max))))
 
     return ApplyResult(
       previousSubdirectory: prevSubdir,

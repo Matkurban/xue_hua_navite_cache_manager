@@ -158,8 +158,8 @@ struct ChunkSpec {
   int64_t ExpectedLength() const { return end - start + 1; }
 };
 
-/// 磁盘断点元数据模型，对应 `<key>.partial.meta` TSV 文件。
-/// On-disk resumable checkpoint metadata stored in `<key>.partial.meta`.
+/// 磁盘断点元数据模型，对应 `<stem>.partial.meta` TSV 文件。
+/// On-disk resumable checkpoint metadata stored in `<stem>.partial.meta`.
 struct PartialCheckpoint {
   std::string key;
   std::string url;
@@ -194,6 +194,7 @@ struct HttpHeaderMeta {
   std::string etag;
   std::string last_modified;
   std::string content_type;
+  std::string content_encoding;
   std::string cache_control;
   std::string content_range;
   int64_t content_length = -1;
@@ -252,7 +253,7 @@ XueHuaCacheWireCacheFetchResult* OutcomeToWireResult(
 
 /// 单个下载任务的无锁暂停/取消控制器与活跃 `curl` 子进程追踪器。
 /// Lock-free pause/cancel controller tracking active child `curl` PIDs so
-/// pause and cancel trigger immediate `SIGTERM` termination.
+/// pause and cancel trigger immediate `SIGTERM` termination without PID reuse races.
 struct DownloadControl {
   std::atomic<bool> canceled{false};
   std::atomic<bool> paused{false};
@@ -271,16 +272,16 @@ struct DownloadControl {
            paused.load(std::memory_order_acquire);
   }
 
-  /// 注册活跃子进程 PID；若此时任务已停止则立即发送 SIGTERM。
-  /// Registers an active child PID; sends SIGTERM immediately if already stopped.
+  /// 注册活跃子进程 PID；若此时任务已停止则立即在持锁下发送 SIGTERM。
+  /// Registers an active child PID; sends SIGTERM under lock if already stopped.
   void RegisterPid(GPid pid);
 
-  /// 注销已退出的子进程 PID。
-  /// Unregisters an exited child PID.
+  /// 注销即将 `waitpid` 回收的子进程 PID（必须在 `waitpid` 前调用以防 PID 复用竞态）。
+  /// Unregisters a child PID before `waitpid` to prevent PID reuse races.
   void UnregisterPid(GPid pid);
 
-  /// 向全部活跃子进程发送 SIGTERM 并唤醒所有退避等待。
-  /// Sends SIGTERM to all active child PIDs and wakes any interruptible sleeps.
+  /// 在持锁下向全部活跃子进程发送 SIGTERM 并唤醒所有退避等待。
+  /// Sends SIGTERM under `pid_mutex` to all active child PIDs and wakes sleeps.
   void AbortAll();
 
   /// 请求暂停任务（保留断点）。
@@ -291,9 +292,10 @@ struct DownloadControl {
   /// Requests canceling the download, optionally removing partial files.
   void RequestCancel(bool remove_partial);
 
-  /// 可中断的退避休眠（暂停或取消时立即唤醒）。
-  /// Interruptible backoff sleep that wakes immediately on pause or cancel.
-  void SleepInterruptible(int64_t ms);
+  /// 可中断的退避休眠（暂停、取消或可选 [should_stop] 为真时立即唤醒）。
+  /// Interruptible backoff sleep waking immediately on pause, cancel, or [should_stop].
+  void SleepInterruptible(int64_t ms,
+                          const std::function<bool()>& should_stop = nullptr);
 };
 
 /// 全局 HTTP 连接并发信号量，防止多文件并发 × 多分片导致连接与 FD 耗尽。
@@ -307,9 +309,13 @@ class ConnectionSemaphore {
   /// Dynamically updates the global connection limit and notifies waiters.
   void SetLimit(int limit);
 
-  /// 获取一个连接许可；若 `control` 触发暂停或取消则立即返回 `false`。
-  /// Acquires a connection permit; returns `false` immediately if `control` stops.
-  bool Acquire(const std::shared_ptr<DownloadControl>& control);
+  /// 唤醒全部等待连接许可的线程 / Wakes all threads waiting for a permit.
+  void NotifyAll();
+
+  /// 获取一个连接许可；若 `control` 停止或 `should_stop` 返回真则立即返回 `false`。
+  /// Acquires a permit; returns `false` immediately if stopped or `should_stop()` is true.
+  bool Acquire(const std::shared_ptr<DownloadControl>& control,
+               const std::function<bool()>& should_stop = nullptr);
 
   /// 释放一个连接许可并唤醒下一个等待者。
   /// Releases a connection permit and wakes the next waiter.
@@ -363,6 +369,9 @@ class WorkerPool {
   /// Enqueues an asynchronous task for execution.
   bool Post(std::function<void()> job);
 
+  /// 停止接收新任务并等待现有线程退出 / Stops accepting jobs and joins workers.
+  void Shutdown();
+
  private:
   void EnsureWorkersLocked();
   void Loop();
@@ -384,14 +393,6 @@ WorkerPool& GetDownloadPool();
 /// Returns the worker pool dedicated to disk and index I/O operations.
 WorkerPool& GetIoPool();
 
-/// 单个正在进行中的去重下载任务状态（包含控制器与等待者回调列表）。
-/// State for an in-flight deduplicated download (controller + waiter list).
-struct InFlightDownload {
-  std::shared_ptr<DownloadControl> control =
-      std::make_shared<DownloadControl>();
-  std::vector<std::function<void(const DownloadOutcome&)>> waiters;
-};
-
 /// 进度事件派发回调签名（由插件层注入以切回 GLib 主线程通过 Pigeon 上报）。
 /// Progress event emitter callback injected by the plugin to dispatch onto the
 /// GLib main loop via Pigeon.
@@ -409,6 +410,23 @@ using ProgressEmitter = std::function<void(
     int64_t total_chunks,
     bool is_chunked,
     bool is_resumed)>;
+
+/// 等待旧任务停止后重新调度的排队请求项。
+/// Queued request waiting for a stopping in-flight download to unwind.
+struct PendingDownloadRequest {
+  DownloadRequest request;
+  ProgressEmitter progress_emitter;
+  std::function<void(const DownloadOutcome&)> callback;
+};
+
+/// 单个正在进行中的去重下载任务状态（包含控制器、等待者与停止后排队请求列表）。
+/// State for an in-flight deduplicated download.
+struct InFlightDownload {
+  std::shared_ptr<DownloadControl> control =
+      std::make_shared<DownloadControl>();
+  std::vector<std::function<void(const DownloadOutcome&)>> waiters;
+  std::vector<PendingDownloadRequest> pending_after_stop;
+};
 
 }  // namespace xue_hua_cache
 

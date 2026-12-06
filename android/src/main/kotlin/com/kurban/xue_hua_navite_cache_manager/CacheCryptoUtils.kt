@@ -7,16 +7,69 @@ import java.security.MessageDigest
 import java.util.regex.Pattern
 
 /**
- * Android 端哈希计算、HTTP 响应头解析、文件扩展名推断与 Pigeon 枚举转换工具集。
+ * Android 端哈希计算、安全文件名净化、HTTP 响应头解析、文件扩展名推断与 Pigeon 枚举转换工具集。
  *
- * Hashing, HTTP header parsing, file extension inference, and Pigeon enum mapping utilities for Android.
+ * Hashing, safe disk filename sanitization, HTTP header parsing, file extension inference,
+ * and Pigeon enum mapping utilities for Android.
  */
 internal object CacheCryptoUtils {
     private val CONTENT_RANGE_PATTERN =
         Pattern.compile("bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)", Pattern.CASE_INSENSITIVE)
     private val ZERO_RANGE_PATTERN =
         Pattern.compile("bytes\\s+\\*/0\\b", Pattern.CASE_INSENSITIVE)
-    private val MAX_AGE_PATTERN = Pattern.compile("max-age=(\\d+)")
+    private val MAX_AGE_PATTERN =
+        Pattern.compile("(?:^|[,\\s])max-age\\s*=\\s*(\\d+)", Pattern.CASE_INSENSITIVE)
+    private val SAFE_KEY_REGEX = Regex("^[A-Za-z0-9_-]{1,120}$")
+    private val SAFE_EXT_REGEX = Regex("^[a-z0-9]{1,16}$")
+    private val RESERVED_WINDOWS_NAMES = setOf(
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    )
+
+    internal const val DEFAULT_CACHE_SUBDIRECTORY = "xue_hua_network_cache"
+
+    /**
+     * 将逻辑缓存键映射为安全的磁盘文件名主干（防止路径穿越、保留设备名与索引文件名冲突）。
+     *
+     * Maps a logical cache [key] to a filesystem-safe stem preventing path traversal,
+     * reserved Windows device names, and index filename collisions.
+     *
+     * @param key 原始逻辑缓存键 / Original logical cache key.
+     * @return 安全磁盘文件名主干 / Filesystem-safe stem (`key` when already safe, else `"k_" + sha256(key)`).
+     */
+    fun safeFileStem(key: String): String {
+        if (
+            SAFE_KEY_REGEX.matches(key) &&
+            !key.equals("cache_index_v1", ignoreCase = true) &&
+            !RESERVED_WINDOWS_NAMES.contains(key.uppercase())
+        ) {
+            return key
+        }
+        return "k_" + computeSha256String(key.toByteArray(Charsets.UTF_8))
+    }
+
+    /**
+     * 校验并净化缓存子目录名称，拒绝 `..`、绝对路径、盘符、分隔符与控制字符。
+     *
+     * Validates and sanitizes [raw] cache subdirectory name, rejecting `..`, absolute paths,
+     * drive colons, path separators, and control characters.
+     *
+     * @param raw 原始配置子目录名 / Raw configured subdirectory name.
+     * @return 合法子目录名（非法时回退默认目录名）/ Safe subdirectory name or default fallback.
+     */
+    fun sanitizeCacheSubdirectory(raw: String?): String {
+        val trimmed = raw?.trim() ?: return DEFAULT_CACHE_SUBDIRECTORY
+        if (trimmed.isEmpty() || trimmed == "." || trimmed.contains("..")) {
+            return DEFAULT_CACHE_SUBDIRECTORY
+        }
+        for (ch in trimmed) {
+            if (ch == '/' || ch == '\\' || ch == ':' || ch.code < 0x20 || ch.code == 0x7F) {
+                return DEFAULT_CACHE_SUBDIRECTORY
+            }
+        }
+        return trimmed
+    }
 
     /**
      * 计算字节数组的 64 位小写十六进制 SHA-256 摘要。
@@ -56,20 +109,24 @@ internal object CacheCryptoUtils {
     }
 
     /**
-     * 根据显式扩展名、URL 路径或 MIME 类型推断缓存文件扩展名。
+     * 根据显式扩展名（严格校验 `[a-z0-9]{1,16}`）、URL 路径或 MIME 类型推断缓存文件扩展名。
      *
-     * Infers the cached file extension from an explicit override, URL path, or MIME type.
+     * Infers the cached file extension from a validated explicit override (`[a-z0-9]{1,16}`),
+     * URL path, or MIME type.
      */
     fun inferExtension(url: String, mimeType: String?, explicitExtension: String?): String {
         if (!explicitExtension.isNullOrBlank()) {
-            return explicitExtension.trim().trimStart('.')
+            val cleaned = explicitExtension.trim().trimStart('.').lowercase()
+            if (SAFE_EXT_REGEX.matches(cleaned)) {
+                return cleaned
+            }
         }
         try {
             val path = URI.create(url).path ?: ""
             val lastSegment = path.substringAfterLast('/', "")
-            val ext = lastSegment.substringAfterLast('.', "")
-            if (ext.isNotEmpty() && ext.length <= 8 && ext.all { it.isLetterOrDigit() }) {
-                return ext.lowercase()
+            val ext = lastSegment.substringAfterLast('.', "").lowercase()
+            if (ext.isNotEmpty() && ext.length <= 8 && ext.all { it in 'a'..'z' || it in '0'..'9' }) {
+                return ext
             }
         } catch (_: Exception) {
         }
@@ -89,9 +146,9 @@ internal object CacheCryptoUtils {
     }
 
     /**
-     * 解析 `Cache-Control` 响应头中的 `max-age` 秒数。
+     * 解析 `Cache-Control` 响应头中的 `max-age` 秒数（忽略 `s-maxage`，大小写不敏感）。
      *
-     * Parses `max-age` seconds from a `Cache-Control` header value.
+     * Parses `max-age` seconds from a `Cache-Control` header value (case-insensitive, ignoring `s-maxage`).
      */
     fun parseMaxAgeSeconds(cacheControl: String?): Long? {
         if (cacheControl.isNullOrBlank()) return null
@@ -100,9 +157,9 @@ internal object CacheCryptoUtils {
     }
 
     /**
-     * 解析 HTTP `Content-Range: bytes start-end/total` 响应头。
+     * 解析 HTTP `Content-Range: bytes start-end/total` 响应头并校验 `0 <= start <= end < total`。
      *
-     * Parses an HTTP `Content-Range: bytes start-end/total` header.
+     * Parses an HTTP `Content-Range: bytes start-end/total` header and validates `0 <= start <= end < total`.
      */
     fun parseContentRange(header: String?): ContentRangeInfo? {
         if (header.isNullOrBlank()) return null
@@ -113,7 +170,7 @@ internal object CacheCryptoUtils {
         val totalRaw = matcher.group(3) ?: return null
         if (totalRaw == "*") return null
         val total = totalRaw.toLongOrNull() ?: return null
-        if (total <= 0L || end < start) return null
+        if (total <= 0L || start < 0L || end < start || end >= total) return null
         return ContentRangeInfo(start, end, total)
     }
 

@@ -97,6 +97,15 @@ XueHuaNaviteCacheManagerPlugin::XueHuaNaviteCacheManagerPlugin(
 }
 
 XueHuaNaviteCacheManagerPlugin::~XueHuaNaviteCacheManagerPlugin() {
+  if (registrar_ != nullptr) {
+    CacheHostApi::SetUp(registrar_->messenger(), nullptr);
+  }
+  if (auto dispatch = CopyEventState()) {
+    std::lock_guard<std::mutex> lock(dispatch->mu);
+    dispatch->alive = false;
+    dispatch->flutter_api.reset();
+  }
+
   {
     std::lock_guard<std::mutex> lock(io_pool_mutex_);
     io_pool_stopping_ = true;
@@ -110,14 +119,6 @@ XueHuaNaviteCacheManagerPlugin::~XueHuaNaviteCacheManagerPlugin() {
   storage_.reset();
 
   StopPlatformDispatcher();
-  if (auto dispatch = CopyEventState()) {
-    std::lock_guard<std::mutex> lock(dispatch->mu);
-    dispatch->alive = false;
-    dispatch->flutter_api.reset();
-  }
-  if (registrar_ != nullptr) {
-    CacheHostApi::SetUp(registrar_->messenger(), nullptr);
-  }
 }
 
 std::shared_ptr<XueHuaNaviteCacheManagerPlugin::EventDispatchState>
@@ -149,12 +150,6 @@ void XueHuaNaviteCacheManagerPlugin::StopPlatformDispatcher() {
                       PM_REMOVE)) {
     std::unique_ptr<std::function<void()>> task(
         reinterpret_cast<std::function<void()>*>(msg.lParam));
-    if (task && *task) {
-      try {
-        (*task)();
-      } catch (...) {
-      }
-    }
   }
   DestroyWindow(hwnd);
   platform_hwnd_ = nullptr;
@@ -549,9 +544,11 @@ void XueHuaNaviteCacheManagerPlugin::PutBytes(
     const CacheConfig cfg = storage_->GetConfig();
 
     const std::string ext = InferExtension(url_str, mime_str, ext_str);
+    const std::string stem = SafeFileStem(clean_key);
     const fs::path root_dir_fs(Utf8ToWide(storage_->GetCacheRootDir(true)));
-    const fs::path dest_path = root_dir_fs / Utf8ToWide(clean_key + "." + ext);
-    const fs::path tmp_path = root_dir_fs / Utf8ToWide(clean_key + ".put.tmp");
+    const fs::path dest_path = root_dir_fs / Utf8ToWide(stem + "." + ext);
+    const fs::path tmp_path =
+        root_dir_fs / Utf8ToWide(stem + "." + UniqueTempSuffix() + ".put.tmp");
 
     bool wrote_ok = false;
     {
@@ -562,6 +559,7 @@ void XueHuaNaviteCacheManagerPlugin::PutBytes(
                     static_cast<std::streamsize>(bytes.size()));
         }
         ofs.flush();
+        ofs.close();
         wrote_ok = static_cast<bool>(ofs);
       }
     }
@@ -651,7 +649,7 @@ void XueHuaNaviteCacheManagerPlugin::PutFile(
 
     std::error_code ec;
     const fs::path src_fs_path(Utf8ToWide(clean_source));
-    if (!fs::exists(src_fs_path, ec)) {
+    if (!fs::exists(src_fs_path, ec) || !fs::is_regular_file(src_fs_path, ec)) {
       PostToPlatformThread([dispatch, shared_reply]() {
         if (!dispatch) return;
         {
@@ -666,22 +664,33 @@ void XueHuaNaviteCacheManagerPlugin::PutFile(
 
     const CacheConfig cfg = storage_->GetConfig();
     const std::string ext = InferExtension(url_str, mime_str, ext_str);
-    const fs::path dest_path =
-        fs::path(Utf8ToWide(storage_->GetCacheRootDir(true))) /
-        Utf8ToWide(clean_key + "." + ext);
-    fs::copy_file(src_fs_path, dest_path, fs::copy_options::overwrite_existing,
-                  ec);
-    if (ec) {
-      PostToPlatformThread([dispatch, shared_reply]() {
-        if (!dispatch) return;
-        {
-          std::lock_guard<std::mutex> lock(dispatch->mu);
-          if (!dispatch->alive) return;
-        }
-        (*shared_reply)(
-            FlutterError("PUT_FILE_FAILED", "Failed copying source file"));
-      });
-      return;
+    const std::string stem = SafeFileStem(clean_key);
+    const fs::path root_dir_fs(Utf8ToWide(storage_->GetCacheRootDir(true)));
+    const fs::path dest_path = root_dir_fs / Utf8ToWide(stem + "." + ext);
+    std::error_code eq_ec;
+    const bool same_file =
+        fs::exists(dest_path, eq_ec) &&
+        fs::equivalent(src_fs_path, dest_path, eq_ec) && !eq_ec;
+    if (!same_file) {
+      const fs::path tmp_path =
+          root_dir_fs / Utf8ToWide(stem + "." + UniqueTempSuffix() + ".put.tmp");
+      fs::copy_file(src_fs_path, tmp_path, fs::copy_options::overwrite_existing,
+                    ec);
+      if (ec ||
+          !MoveFileExW(tmp_path.wstring().c_str(), dest_path.wstring().c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp_path.wstring().c_str());
+        PostToPlatformThread([dispatch, shared_reply]() {
+          if (!dispatch) return;
+          {
+            std::lock_guard<std::mutex> lock(dispatch->mu);
+            if (!dispatch->alive) return;
+          }
+          (*shared_reply)(
+              FlutterError("PUT_FILE_FAILED", "Failed copying source file"));
+        });
+        return;
+      }
     }
 
     const int64_t file_sz = static_cast<int64_t>(fs::file_size(dest_path, ec));

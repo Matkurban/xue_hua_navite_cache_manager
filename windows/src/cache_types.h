@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -167,8 +168,11 @@ class ConnectionPermitLimiter {
   /// 唤醒所有等待连接许可的线程 / Wakes all threads waiting for a connection permit.
   void NotifyAll();
 
-  /// 申请一个连接许可，等待期间响应 [control] 的暂停/取消信号 / Acquires a permit, returning false if stopped.
-  bool Acquire(const std::shared_ptr<DownloadControl>& control);
+  /// 申请一个连接许可，等待期间响应 [control] 的暂停/取消信号及可选停止谓词 [should_stop]。
+  ///
+  /// Acquires a permit, returning false if [control] is stopped or [should_stop] returns true.
+  bool Acquire(const std::shared_ptr<DownloadControl>& control,
+               const std::function<bool()>& should_stop = nullptr);
 
   /// 归还一个已获取的连接许可 / Releases one acquired connection permit.
   void Release();

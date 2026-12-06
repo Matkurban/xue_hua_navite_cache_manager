@@ -49,7 +49,7 @@
 
 ```yaml
 dependencies:
-  xue_hua_navite_cache_manager: ^1.4.0
+  xue_hua_navite_cache_manager: ^1.4.1
 ```
 
 ### Android 配置

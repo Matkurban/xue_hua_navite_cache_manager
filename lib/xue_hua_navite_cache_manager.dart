@@ -36,7 +36,37 @@ class XueHuaNaviteCacheManager {
   final Map<String, Future<CacheFetchResult>> _inFlightDownloads =
       <String, Future<CacheFetchResult>>{};
 
+  final Map<String, Future<void>> _stoppingDownloads = <String, Future<void>>{};
+
   CacheBackend get _backend => CacheBackend.instance;
+
+  /// 将正在暂停或取消中的活跃下载移入 [_stoppingDownloads]，避免紧随其后的重下/续传误合并到旧 Future。
+  ///
+  /// Moves any matching in-flight download into [_stoppingDownloads] so an immediate
+  /// follow-up download or resume awaits cleanup instead of coalescing onto a stopping Future.
+  ///
+  /// 参数 / Parameters:
+  /// - [keyOrUrl]: 缓存键或原始下载 URL / Cache key or original download URL.
+  void _markInFlightStopping(String keyOrUrl) {
+    final List<String> candidates = <String>[
+      keyOrUrl,
+      CacheHashUtils.sha256String(keyOrUrl),
+    ];
+    for (final String candidate in candidates) {
+      final Future<CacheFetchResult>? active = _inFlightDownloads.remove(
+        candidate,
+      );
+      if (active != null) {
+        late final Future<void> settling;
+        settling = active.then<void>((_) {}, onError: (_) {}).whenComplete(() {
+          if (identical(_stoppingDownloads[candidate], settling)) {
+            _stoppingDownloads.remove(candidate);
+          }
+        });
+        _stoppingDownloads[candidate] = settling;
+      }
+    }
+  }
 
   /// 计算并发 [downloadFile] 请求合并所使用的规范缓存键。
   ///
@@ -127,8 +157,12 @@ class XueHuaNaviteCacheManager {
     if (existing != null) {
       return existing;
     }
+    final Future<void>? stopping = _stoppingDownloads[key];
     late final Future<CacheFetchResult> future;
-    future = _backend.downloadFile(request).whenComplete(() {
+    final Future<CacheFetchResult> rawFuture = stopping != null
+        ? stopping.then((_) => _backend.downloadFile(request))
+        : _backend.downloadFile(request);
+    future = rawFuture.whenComplete(() {
       if (identical(_inFlightDownloads[key], future)) {
         _inFlightDownloads.remove(key);
       }
@@ -253,6 +287,7 @@ class XueHuaNaviteCacheManager {
   /// 若找到活跃任务并成功触发暂停则返回 `true`，否则返回 `false` /
   /// `true` if an active download was found and paused; otherwise `false`.
   Future<bool> pauseDownload(String keyOrUrl) {
+    _markInFlightStopping(keyOrUrl);
     return _backend.pauseDownload(keyOrUrl);
   }
 
@@ -283,6 +318,7 @@ class XueHuaNaviteCacheManager {
   /// 若找到活跃下载并成功取消则返回 `true`，否则返回 `false` /
   /// `true` if an active download was found and canceled; otherwise `false`.
   Future<bool> cancelDownload(String keyOrUrl, {bool deletePartial = true}) {
+    _markInFlightStopping(keyOrUrl);
     return _backend.cancelDownload(keyOrUrl, deletePartial: deletePartial);
   }
 

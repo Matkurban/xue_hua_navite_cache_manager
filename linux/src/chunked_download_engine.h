@@ -31,6 +31,10 @@ bool CancelInFlightDownload(const std::string& key_or_url, bool delete_partial);
 /// checkpoint.
 bool PauseInFlightDownload(const std::string& key_or_url);
 
+/// 中止全部进行中的下载任务（通常在插件销毁或应用退出时调用）。
+/// Aborts all currently active downloads during plugin disposal or teardown.
+void AbortAllInFlightDownloads();
+
 }  // namespace xue_hua_cache
 
 #endif  // XUE_HUA_NAVITE_CACHE_MANAGER_LINUX_SRC_CHUNKED_DOWNLOAD_ENGINE_H_

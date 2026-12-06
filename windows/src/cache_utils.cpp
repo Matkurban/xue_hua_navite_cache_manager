@@ -8,6 +8,7 @@
 #include <bcrypt.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -258,6 +259,57 @@ std::string EvictionPolicyToString(WireCacheEvictionPolicy policy) {
   }
 }
 
+std::string SafeFileStem(const std::string& key) {
+  bool safe = !key.empty() && key.size() <= 120;
+  if (safe) {
+    for (char ch : key) {
+      const unsigned char c = static_cast<unsigned char>(ch);
+      if (!(std::isalnum(c) || ch == '_' || ch == '-')) {
+        safe = false;
+        break;
+      }
+    }
+  }
+  if (safe) {
+    const std::string lower = AsciiLower(key);
+    if (lower == "cache_index_v1" || lower == "con" || lower == "prn" ||
+        lower == "aux" || lower == "nul") {
+      safe = false;
+    } else if ((lower.size() == 4) &&
+               (lower.rfind("com", 0) == 0 || lower.rfind("lpt", 0) == 0) &&
+               lower[3] >= '1' && lower[3] <= '9') {
+      safe = false;
+    }
+  }
+  if (safe) return key;
+  return "k_" + ComputeBCryptHash(reinterpret_cast<const uint8_t*>(key.data()),
+                                  key.size(), "sha256");
+}
+
+std::string SanitizeCacheSubdirectory(const std::string& raw) {
+  static constexpr const char* kDefaultSubdir = "xue_hua_network_cache";
+  const std::string trimmed = TrimAscii(raw);
+  if (trimmed.empty() || trimmed == "." || trimmed == "..") {
+    return kDefaultSubdir;
+  }
+  if (trimmed.find("..") != std::string::npos) {
+    return kDefaultSubdir;
+  }
+  for (char ch : trimmed) {
+    const unsigned char c = static_cast<unsigned char>(ch);
+    if (c < 0x20 || c == 0x7F || ch == '/' || ch == '\\' || ch == ':') {
+      return kDefaultSubdir;
+    }
+  }
+  return trimmed;
+}
+
+std::string UniqueTempSuffix() {
+  static std::atomic<uint64_t> counter{0};
+  const uint64_t seq = counter.fetch_add(1, std::memory_order_relaxed);
+  return std::to_string(CurrentTimeMs()) + "_" + std::to_string(seq);
+}
+
 std::string InferExtension(const std::string& url,
                            const std::string& mime_type,
                            const std::string& explicit_ext) {
@@ -265,7 +317,17 @@ std::string InferExtension(const std::string& url,
   while (!trimmed_ext.empty() && trimmed_ext.front() == '.') {
     trimmed_ext.erase(trimmed_ext.begin());
   }
-  if (!trimmed_ext.empty()) return AsciiLower(trimmed_ext);
+  if (!trimmed_ext.empty() && trimmed_ext.size() <= 16) {
+    const std::string lower_ext = AsciiLower(trimmed_ext);
+    bool valid = true;
+    for (char c : lower_ext) {
+      if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) return lower_ext;
+  }
 
   auto q_pos = url.find_first_of("?#");
   std::string path = (q_pos == std::string::npos) ? url : url.substr(0, q_pos);
@@ -307,20 +369,43 @@ std::string InferExtension(const std::string& url,
 std::optional<int64_t> ParseMaxAgeSeconds(const std::string& cache_control) {
   if (cache_control.empty()) return std::nullopt;
   const std::string lower = AsciiLower(cache_control);
-  const size_t pos = lower.find("max-age=");
-  if (pos == std::string::npos) return std::nullopt;
-  size_t idx = pos + 8;
-  if (idx >= lower.size() ||
-      !std::isdigit(static_cast<unsigned char>(lower[idx]))) {
-    return std::nullopt;
+  size_t search_from = 0;
+  while (search_from < lower.size()) {
+    const size_t pos = lower.find("max-age", search_from);
+    if (pos == std::string::npos) return std::nullopt;
+    const bool boundary_ok =
+        (pos == 0) || lower[pos - 1] == ',' ||
+        std::isspace(static_cast<unsigned char>(lower[pos - 1]));
+    size_t idx = pos + 7;
+    while (idx < lower.size() &&
+           std::isspace(static_cast<unsigned char>(lower[idx]))) {
+      idx++;
+    }
+    if (boundary_ok && idx < lower.size() && lower[idx] == '=') {
+      idx++;
+      while (idx < lower.size() &&
+             std::isspace(static_cast<unsigned char>(lower[idx]))) {
+        idx++;
+      }
+      if (idx < lower.size() &&
+          std::isdigit(static_cast<unsigned char>(lower[idx]))) {
+        int64_t val = 0;
+        while (idx < lower.size() &&
+               std::isdigit(static_cast<unsigned char>(lower[idx]))) {
+          const int digit = lower[idx] - '0';
+          if (val <= (INT64_MAX - digit) / 10) {
+            val = val * 10 + digit;
+          } else {
+            val = INT64_MAX;
+          }
+          idx++;
+        }
+        return val;
+      }
+    }
+    search_from = pos + 7;
   }
-  int64_t val = 0;
-  while (idx < lower.size() &&
-         std::isdigit(static_cast<unsigned char>(lower[idx]))) {
-    val = val * 10 + (lower[idx] - '0');
-    idx++;
-  }
-  return val;
+  return std::nullopt;
 }
 
 std::optional<ContentRangeInfo> ParseContentRange(const std::string& header) {
@@ -348,7 +433,10 @@ std::optional<ContentRangeInfo> ParseContentRange(const std::string& header) {
     info.start = std::stoll(s_start);
     info.end = std::stoll(s_end);
     info.total = std::stoll(s_total);
-    if (info.total <= 0 || info.end < info.start) return std::nullopt;
+    if (info.total <= 0 || info.start < 0 || info.end < info.start ||
+        info.end >= info.total) {
+      return std::nullopt;
+    }
     return info;
   } catch (...) {
     return std::nullopt;
@@ -421,9 +509,11 @@ bool PreallocateFile(const std::wstring& path, int64_t total_bytes) {
 }
 
 void SleepInterruptible(int64_t delay_ms,
-                        const std::shared_ptr<DownloadControl>& control) {
+                        const std::shared_ptr<DownloadControl>& control,
+                        const std::function<bool()>& should_stop) {
   int64_t remaining = delay_ms;
-  while (remaining > 0 && (!control || !control->IsStopped())) {
+  while (remaining > 0 && (!control || !control->IsStopped()) &&
+         (!should_stop || !should_stop())) {
     const int64_t slice = std::min<int64_t>(50, remaining);
     std::this_thread::sleep_for(std::chrono::milliseconds(slice));
     remaining -= slice;

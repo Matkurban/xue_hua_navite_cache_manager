@@ -183,4 +183,71 @@ internal class XueHuaNaviteCacheManagerPluginTest {
         assertEquals(1000L, wire.updatedAtMs)
         assertEquals(9000L, wire.expiresAtMs)
     }
+
+    @Test
+    fun safeFileStem_preservesSafeKeysAndHashesUnsafeOrReservedNames() {
+        assertEquals("avatar_123-ok", CacheCryptoUtils.safeFileStem("avatar_123-ok"))
+
+        val traversal = CacheCryptoUtils.safeFileStem("../../etc/passwd")
+        assertTrue(traversal.startsWith("k_"))
+        assertEquals(66, traversal.length)
+
+        for (reserved in listOf("cache_index_v1", "CON", "prn", "Aux", "nul", "COM1", "lpt9")) {
+            val hashed = CacheCryptoUtils.safeFileStem(reserved)
+            assertTrue(hashed.startsWith("k_"), "Expected $reserved to be hashed")
+            assertEquals(66, hashed.length)
+        }
+    }
+
+    @Test
+    fun sanitizeCacheSubdirectory_rejectsTraversalAndControlChars() {
+        assertEquals("custom_cache_dir", CacheCryptoUtils.sanitizeCacheSubdirectory("custom_cache_dir"))
+        for (invalid in listOf("", " ", ".", "..", "../escape", "a/b", "a\\b", "C:drive", "bad\u0000name")) {
+            assertEquals("xue_hua_network_cache", CacheCryptoUtils.sanitizeCacheSubdirectory(invalid))
+        }
+    }
+
+    @Test
+    fun inferExtension_validatesExplicitExtensionAndFallsBackOnInvalid() {
+        assertEquals("webp", CacheCryptoUtils.inferExtension("https://example.com/a", "image/png", ".WEBP"))
+        assertEquals("png", CacheCryptoUtils.inferExtension("https://example.com/a.png", "image/jpeg", "../sh"))
+        assertEquals("bin", CacheCryptoUtils.inferExtension("https://example.com/noext", null, "bad/ext"))
+    }
+
+    @Test
+    fun parseContentRange_rejectsEndAtOrBeyondTotal() {
+        assertNull(CacheCryptoUtils.parseContentRange("bytes 0-100/100"))
+        assertNull(CacheCryptoUtils.parseContentRange("bytes 0-105/100"))
+    }
+
+    @Test
+    fun parseMaxAgeSeconds_ignoresSMaxAgeAndParsesBoundaryMaxAge() {
+        assertNull(CacheCryptoUtils.parseMaxAgeSeconds("public, s-maxage=999"))
+        assertEquals(60L, CacheCryptoUtils.parseMaxAgeSeconds("public, s-maxage=999, max-age=60"))
+        assertEquals(120L, CacheCryptoUtils.parseMaxAgeSeconds("max-age = 120"))
+    }
+
+    @Test
+    fun connectionPermitLimiter_wakesImmediatelyOnSiblingStopPredicate() {
+        val limiter = ConnectionPermitLimiter(1)
+        val holder = DownloadControl()
+        assertTrue(limiter.acquire(holder))
+
+        val waiterControl = DownloadControl()
+        val siblingFailed = AtomicBoolean(false)
+        val acquired = AtomicBoolean(true)
+        val latch = CountDownLatch(1)
+        Thread {
+            acquired.set(limiter.acquire(waiterControl) { siblingFailed.get() })
+            latch.countDown()
+        }.start()
+
+        Thread.sleep(25L)
+        siblingFailed.set(true)
+        limiter.notifyWaiters()
+        assertTrue(latch.await(1L, TimeUnit.SECONDS))
+        assertFalse(acquired.get())
+        limiter.release()
+        assertEquals(0, limiter.activeCount())
+    }
 }

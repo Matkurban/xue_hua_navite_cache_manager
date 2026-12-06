@@ -40,11 +40,23 @@ std::string SanitizeHeaderValue(const std::string& value);
 /// characters.
 std::string SanitizeHeaderName(const std::string& name);
 
+/// 将逻辑缓存键映射为安全的磁盘文件名主干（防路径穿越与跨平台保留名冲突）。
+/// Maps a logical cache key to a safe on-disk file stem preventing path traversal
+/// and reserved filename collisions.
+std::string SafeFileStem(const std::string& key);
+
+/// 校验并清理缓存子目录名称，若含非法字符或路径穿越片段则回退默认值。
+/// Sanitizes a cache subdirectory name, falling back to `"xue_hua_network_cache"` if invalid.
+std::string SanitizeCacheSubdirectory(const std::string& raw);
+
+/// 生成进程内唯一的临时文件后缀，避免并发写入冲突 / Generates a unique temp file suffix.
+std::string UniqueTempSuffix();
+
 /// 判断字符串是否以指定后缀结尾。
 /// Returns true if `value` ends with `suffix`.
 bool EndsWith(const std::string& value, const std::string& suffix);
 
-/// 判断文件名是否为缓存内部临时/索引/断点文件。
+/// 判断文件名是否为缓存内部临时/索引/断点文件（允许 `.json` 作为正常缓存文件）。
 /// Returns true if `name` is an internal transient, index, or checkpoint file.
 bool IsTransientFileName(const std::string& name);
 

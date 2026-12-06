@@ -767,4 +767,56 @@ void main() {
       expect(mappedPaused.isResumed, isTrue);
     });
   });
+  group(
+    'v1.4.1 pause/resume deduplication & provider equality regressions',
+    () {
+      test('pauseDownload followed immediately by downloadFile awaits stopping flight and starts a fresh transfer', () async {
+        final _DelayedStopBackend fakeBackend = _DelayedStopBackend();
+        CacheBackend.instance = fakeBackend;
+        final XueHuaNaviteCacheManager manager =
+            XueHuaNaviteCacheManager.instance;
+        const CacheRequest req = CacheRequest(
+          url: 'https://example.com/pause-resume.bin',
+          customKey: 'pause_resume_key',
+        );
+
+        final Future<CacheFetchResult> first = manager.downloadFile(req);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(await manager.pauseDownload('pause_resume_key'), isTrue);
+
+        final Future<CacheFetchResult> second = manager.downloadFile(req);
+        await expectLater(first, throwsA(isA<PlatformException>()));
+        final CacheFetchResult resumed = await second;
+        expect(fakeBackend.downloadCalls, 2);
+        expect(resumed.entry.key, 'pause_resume_key');
+      });
+
+      test('CachedNetworkImageProvider equality includes forceRefresh and cacheManager', () {
+        const CachedNetworkImageProvider a = CachedNetworkImageProvider(
+          'https://example.com/photo.jpg',
+          forceRefresh: false,
+        );
+        const CachedNetworkImageProvider b = CachedNetworkImageProvider(
+          'https://example.com/photo.jpg',
+          forceRefresh: true,
+        );
+        expect(a == b, isFalse);
+        expect(a.hashCode == b.hashCode, isFalse);
+      });
+    },
+  );
+}
+
+class _DelayedStopBackend extends _CapturingCacheBackend {
+  int downloadCalls = 0;
+
+  @override
+  Future<CacheFetchResult> downloadFile(CacheRequest request) async {
+    final int callNo = ++downloadCalls;
+    if (callNo == 1) {
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      throw PlatformException(code: 'PAUSED', message: 'Download paused');
+    }
+    return super.downloadFile(request);
+  }
 }

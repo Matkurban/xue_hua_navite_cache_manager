@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
@@ -19,9 +20,11 @@ internal class CacheStorageIndex(
     private val isKeyActive: (String) -> Boolean,
 ) {
     private val indexLock = Any()
-    private val persistScheduler = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "xuehua-cache-index").apply { isDaemon = true }
-    }
+    private val persistLock = Any()
+    private val partialMetaLock = Any()
+
+    @Volatile
+    private var persistScheduler: ScheduledExecutorService = newPersistScheduler()
     private var pendingPersistFuture: ScheduledFuture<*>? = null
 
     private val entries = LinkedHashMap<String, CacheRecord>(256, 0.75f, false)
@@ -32,14 +35,28 @@ internal class CacheStorageIndex(
     private var indexLoaded: Boolean = false
 
     /**
-     * 获取当前配置子目录对应的磁盘缓存根目录（不存在时自动创建）。
+     * 确保后台索引持久化调度器处于运行状态（支持引擎分离后重绑）。
      *
-     * Returns the disk cache root directory for the configured subdirectory, creating it if needed.
+     * Ensures the background index persistence scheduler is active (supporting engine re-attachment).
      */
-    fun getCacheRootDir(): File {
+    fun ensureStarted() {
+        synchronized(indexLock) {
+            if (persistScheduler.isShutdown) {
+                persistScheduler = newPersistScheduler()
+            }
+        }
+    }
+
+    /**
+     * 获取指定子目录对应的磁盘缓存根目录（不存在时自动创建）。
+     *
+     * Returns the disk cache root directory for [subdir], creating it if needed.
+     */
+    fun getCacheRootDir(subdir: String = config.cacheSubdirectory): File {
         val baseDir = baseCacheDirProvider()
             ?: throw IllegalStateException("Application context not initialized")
-        val dir = File(baseDir, config.cacheSubdirectory)
+        val safeSubdir = CacheCryptoUtils.sanitizeCacheSubdirectory(subdir)
+        val dir = File(baseDir, safeSubdir)
         if (!dir.exists()) {
             dir.mkdirs()
         }
@@ -49,34 +66,41 @@ internal class CacheStorageIndex(
     /** 返回当前默认缓存根目录绝对路径（未初始化时返回空串）/ Returns the cache root path or empty string. */
     fun getCacheRootPathOrEmpty(): String {
         val baseDir = baseCacheDirProvider() ?: return ""
-        return File(baseDir, config.cacheSubdirectory).absolutePath
+        val safeSubdir = CacheCryptoUtils.sanitizeCacheSubdirectory(config.cacheSubdirectory)
+        return File(baseDir, safeSubdir).absolutePath
     }
 
-    /** 返回索引文件路径 / Returns the JSON index file handle. */
-    fun getIndexFile(): File = File(getCacheRootDir(), "cache_index_v1.json")
+    /** 返回指定子目录的索引文件路径 / Returns the JSON index file handle for [subdir]. */
+    fun getIndexFile(subdir: String = config.cacheSubdirectory): File =
+        File(getCacheRootDir(subdir), "cache_index_v1.json")
 
     /** 返回指定键的 `.partial` 临时数据文件 / Returns the `.partial` data file for [key]. */
-    fun getPartialFile(key: String): File = File(getCacheRootDir(), "$key.partial")
+    fun getPartialFile(key: String): File =
+        File(getCacheRootDir(), "${CacheCryptoUtils.safeFileStem(key)}.partial")
 
     /** 返回指定键的 `.partial.meta` 断点元数据文件 / Returns the `.partial.meta` file for [key]. */
-    fun getPartialMetaFile(key: String): File = File(getCacheRootDir(), "$key.partial.meta")
+    fun getPartialMetaFile(key: String): File =
+        File(getCacheRootDir(), "${CacheCryptoUtils.safeFileStem(key)}.partial.meta")
 
     /**
-     * 原子写入 `<key>.partial.meta` 断点元数据（先写 `.tmp` 再重命名）。
+     * 原子写入 `<stem>.partial.meta` 断点元数据（串行加锁 + 唯一临时文件 + 原子重命名）。
      *
-     * Atomically writes `<key>.partial.meta` using a temporary file and rename.
+     * Atomically writes `<stem>.partial.meta` using a serialized lock, unique temp file, and rename.
      */
     fun writePartialMetaAtomic(meta: PartialDownloadMeta) {
-        try {
-            val metaFile = getPartialMetaFile(meta.key)
-            val tmpFile = File(metaFile.parentFile, "${meta.key}.partial.meta.tmp")
-            val jsonText = meta.toJson().toString()
-            tmpFile.writeText(jsonText, Charsets.UTF_8)
-            if (!tmpFile.renameTo(metaFile)) {
-                metaFile.writeText(jsonText, Charsets.UTF_8)
-                tmpFile.delete()
+        synchronized(partialMetaLock) {
+            try {
+                val stem = CacheCryptoUtils.safeFileStem(meta.key)
+                val metaFile = getPartialMetaFile(meta.key)
+                val tmpFile = File(metaFile.parentFile, "$stem.partial.meta.${System.nanoTime()}.tmp")
+                val jsonText = meta.toJson().toString()
+                tmpFile.writeText(jsonText, Charsets.UTF_8)
+                if (!tmpFile.renameTo(metaFile)) {
+                    metaFile.writeText(jsonText, Charsets.UTF_8)
+                    tmpFile.delete()
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
     }
 
@@ -95,23 +119,45 @@ internal class CacheStorageIndex(
     }
 
     /**
-     * 删除指定缓存键关联的所有临时断点文件（`.partial`、`.partial.meta`、`.partial.meta.tmp`）。
+     * 删除指定缓存键关联的所有临时断点文件（`.partial`、`.partial.meta`、`.partial.meta*.tmp`）。
      *
-     * Deletes all partial checkpoint files (`.partial`, `.partial.meta`, `.partial.meta.tmp`) for [key].
+     * Deletes all partial checkpoint files for [key].
      */
     fun deletePartialFiles(key: String) {
         try {
-            getPartialFile(key).delete()
-            getPartialMetaFile(key).delete()
-            File(getCacheRootDir(), "$key.partial.meta.tmp").delete()
+            val stem = CacheCryptoUtils.safeFileStem(key)
+            val rootDir = getCacheRootDir()
+            File(rootDir, "$stem.partial").delete()
+            File(rootDir, "$stem.partial.meta").delete()
+            File(rootDir, "$stem.partial.meta.tmp").delete()
+            rootDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.startsWith("$stem.partial.meta.") && f.name.endsWith(".tmp")) {
+                    f.delete()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun deletePartialFilesByStem(stem: String) {
+        try {
+            val rootDir = getCacheRootDir()
+            File(rootDir, "$stem.partial").delete()
+            File(rootDir, "$stem.partial.meta").delete()
+            File(rootDir, "$stem.partial.meta.tmp").delete()
+            rootDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.startsWith("$stem.partial.meta.") && f.name.endsWith(".tmp")) {
+                    f.delete()
+                }
+            }
         } catch (_: Exception) {
         }
     }
 
     /**
-     * 清理过期断点文件以及无对应 `.partial.meta` 的非活跃孤立 `.partial` 与 `.partial.meta.tmp` 文件。
+     * 清理过期断点文件以及无对应 `.partial.meta` 的非活跃孤立 `.partial` 与 `.partial.meta*.tmp` 文件。
      *
-     * Cleans up expired checkpoints as well as orphaned non-active `.partial` and `.partial.meta.tmp` files.
+     * Cleans up expired checkpoints as well as orphaned non-active `.partial` and `.partial.meta*.tmp` files.
      *
      * @return 被清理的断点/孤立文件数量 / Number of removed checkpoints or orphan files.
      */
@@ -121,44 +167,52 @@ internal class CacheStorageIndex(
         val now = System.currentTimeMillis()
         val ttlMs = config.incompleteDownloadTtlSeconds * 1000L
         var removed = 0
-        val validMetaKeys = HashSet<String>()
+        val validMetaStems = HashSet<String>()
 
         for (file in files) {
             if (!file.isFile || !file.name.endsWith(".partial.meta")) continue
-            val key = file.name.removeSuffix(".partial.meta")
-            if (isKeyActive(key)) {
-                validMetaKeys.add(key)
+            val stem = file.name.removeSuffix(".partial.meta")
+            val meta = readPartialMeta(file)
+            val logicalKey = meta?.key ?: stem
+            if (isKeyActive(logicalKey) || isKeyActive(stem)) {
+                validMetaStems.add(stem)
                 continue
             }
-            val meta = readPartialMeta(file)
-            val partialFile = getPartialFile(key)
+            val partialFile = File(dir, "$stem.partial")
             val expired = meta == null ||
                 !partialFile.exists() ||
                 partialFile.length() != meta.totalBytes ||
                 (meta.expiresAtMs > 0L && now > meta.expiresAtMs) ||
                 (ttlMs >= 0L && (now - meta.updatedAtMs) > ttlMs)
             if (expired) {
-                deletePartialFiles(key)
-                removed++
+                if (!isKeyActive(logicalKey) && !isKeyActive(stem)) {
+                    deletePartialFilesByStem(stem)
+                    removed++
+                }
             } else {
-                validMetaKeys.add(key)
+                validMetaStems.add(stem)
             }
         }
 
-        // Clean orphan .partial and .partial.meta.tmp files that have no valid .partial.meta
         for (file in files) {
             if (!file.isFile) continue
             val name = file.name
             when {
                 name.endsWith(".partial") -> {
-                    val key = name.removeSuffix(".partial")
-                    if (!isKeyActive(key) && !validMetaKeys.contains(key)) {
+                    val stem = name.removeSuffix(".partial")
+                    if (!isKeyActive(stem) && !validMetaStems.contains(stem)) {
+                        if (file.delete()) removed++
+                    }
+                }
+                name.contains(".partial.meta.") && name.endsWith(".tmp") -> {
+                    val stem = name.substringBefore(".partial.meta.")
+                    if (!isKeyActive(stem)) {
                         if (file.delete()) removed++
                     }
                 }
                 name.endsWith(".partial.meta.tmp") -> {
-                    val key = name.removeSuffix(".partial.meta.tmp")
-                    if (!isKeyActive(key)) {
+                    val stem = name.removeSuffix(".partial.meta.tmp")
+                    if (!isKeyActive(stem)) {
                         if (file.delete()) removed++
                     }
                 }
@@ -190,9 +244,9 @@ internal class CacheStorageIndex(
     }
 
     /**
-     * 清理所有非进行中的未完成断点文件（含孤立 `.partial` 与 `.partial.meta.tmp`）。
+     * 清理所有非进行中的未完成断点文件（含孤立 `.partial` 与 `.partial.meta*.tmp`）。
      *
-     * Clears all non-active incomplete download checkpoints and orphan `.partial`/`.partial.meta.tmp` files.
+     * Clears all non-active incomplete download checkpoints and orphan `.partial`/`.partial.meta*.tmp` files.
      *
      * @return 被清理的断点键数量 / Number of removed checkpoint keys.
      */
@@ -200,24 +254,27 @@ internal class CacheStorageIndex(
         ensureIndexLoaded()
         val dir = getCacheRootDir()
         val files = dir.listFiles() ?: return 0L
-        val keysToClean = LinkedHashSet<String>()
+        val stemsToClean = LinkedHashMap<String, String>()
         for (file in files) {
             if (!file.isFile) continue
             val name = file.name
-            val key = when {
+            val stem = when {
                 name.endsWith(".partial.meta") -> name.removeSuffix(".partial.meta")
                 name.endsWith(".partial.meta.tmp") -> name.removeSuffix(".partial.meta.tmp")
+                name.contains(".partial.meta.") && name.endsWith(".tmp") -> name.substringBefore(".partial.meta.")
                 name.endsWith(".partial") -> name.removeSuffix(".partial")
                 else -> null
             } ?: continue
-            if (!isKeyActive(key)) {
-                keysToClean.add(key)
-            }
+            val meta = if (name.endsWith(".partial.meta")) readPartialMeta(file) else null
+            val logicalKey = meta?.key ?: stemsToClean[stem] ?: stem
+            stemsToClean[stem] = logicalKey
         }
         var removed = 0L
-        for (key in keysToClean) {
-            deletePartialFiles(key)
-            removed++
+        for ((stem, logicalKey) in stemsToClean) {
+            if (!isKeyActive(logicalKey) && !isKeyActive(stem)) {
+                deletePartialFilesByStem(stem)
+                removed++
+            }
         }
         return removed
     }
@@ -230,10 +287,18 @@ internal class CacheStorageIndex(
     fun ensureIndexLoaded() {
         synchronized(indexLock) {
             if (indexLoaded) return
-            indexLoaded = true
+            val rootDir = getCacheRootDir()
+            val rootCanonicalPath = try {
+                rootDir.canonicalPath
+            } catch (_: Exception) {
+                rootDir.absolutePath
+            }
             entries.clear()
             totalCachedBytes = 0L
-            val indexFile = getIndexFile()
+            hitCount = 0L
+            missCount = 0L
+            evictionCount = 0L
+            val indexFile = File(rootDir, "cache_index_v1.json")
             if (indexFile.exists()) {
                 try {
                     val raw = indexFile.readText(Charsets.UTF_8)
@@ -245,7 +310,7 @@ internal class CacheStorageIndex(
                     for (i in 0 until arr.length()) {
                         val item = arr.optJSONObject(i) ?: continue
                         val record = CacheRecord.fromJson(item)
-                        val resolvedFile = resolveExistingFile(record)
+                        val resolvedFile = resolveExistingFile(record, rootDir, rootCanonicalPath)
                         if (record.key.isNotEmpty() && resolvedFile != null) {
                             val updatedRecord = if (resolvedFile.absolutePath != record.filePath) {
                                 record.copy(filePath = resolvedFile.absolutePath)
@@ -259,38 +324,72 @@ internal class CacheStorageIndex(
                 } catch (_: Exception) {
                 }
             }
-            recoverOrphanedFilesOnDiskLocked()
+            recoverOrphanedFilesOnDiskLocked(rootDir)
+            indexLoaded = true
         }
         cleanupExpiredPartialFiles()
     }
 
     /**
-     * 在缓存子目录切换后强制重载索引。
+     * 安全切换缓存子目录：先刷盘旧目录，再重置内存状态、更新配置子目录并加载新目录索引。
      *
-     * Flushes the current index and reloads from the new configured subdirectory.
+     * Safely switches the cache subdirectory by flushing [previousSubdir], resetting in-memory
+     * state, updating [config.cacheSubdirectory] to [nextSubdir], and loading the new directory.
      */
-    fun reloadIndexForDirectoryChange() {
-        flushIndexNow()
+    fun switchSubdirectory(previousSubdir: String, nextSubdir: String) {
         synchronized(indexLock) {
+            pendingPersistFuture?.cancel(false)
+            pendingPersistFuture = null
+        }
+        flushIndexNow(previousSubdir)
+        synchronized(indexLock) {
+            pendingPersistFuture?.cancel(false)
+            pendingPersistFuture = null
+            entries.clear()
+            totalCachedBytes = 0L
+            hitCount = 0L
+            missCount = 0L
+            evictionCount = 0L
             indexLoaded = false
+            config.cacheSubdirectory = nextSubdir
         }
         ensureIndexLoaded()
     }
 
-    private fun resolveExistingFile(record: CacheRecord): File? {
+    private fun isInsideRoot(file: File, rootCanonicalPath: String): Boolean {
+        return try {
+            val candidatePath = file.canonicalPath
+            candidatePath == rootCanonicalPath || candidatePath.startsWith(rootCanonicalPath + File.separator)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun resolveExistingFile(
+        record: CacheRecord,
+        rootDir: File,
+        rootCanonicalPath: String,
+    ): File? {
         val direct = File(record.filePath)
-        if (direct.exists()) return direct
+        if (direct.exists() && direct.isFile && isInsideRoot(direct, rootCanonicalPath)) {
+            return direct
+        }
         val fileName = direct.name
         if (fileName.isNotEmpty()) {
-            val candidate = File(getCacheRootDir(), fileName)
-            if (candidate.exists()) return candidate
+            val candidate = File(rootDir, fileName)
+            if (candidate.exists() && candidate.isFile && isInsideRoot(candidate, rootCanonicalPath)) {
+                return candidate
+            }
         }
         return null
     }
 
-    private fun recoverOrphanedFilesOnDiskLocked() {
-        val dir = getCacheRootDir()
+    private fun recoverOrphanedFilesOnDiskLocked(dir: File) {
         val files = dir.listFiles() ?: return
+        val knownPaths = HashSet<String>(entries.size * 2)
+        for (record in entries.values) {
+            knownPaths.add(record.filePath)
+        }
         var recoveredAny = false
         for (file in files) {
             if (!file.isFile) continue
@@ -301,11 +400,11 @@ internal class CacheStorageIndex(
                 name.endsWith(".part") ||
                 name.endsWith(".meta") ||
                 name.endsWith(".tmp") ||
-                name.endsWith(".hdr") ||
-                name.endsWith(".json")
+                name.endsWith(".hdr")
             ) {
                 continue
             }
+            if (knownPaths.contains(file.absolutePath)) continue
             val key = file.nameWithoutExtension
             if (key.isEmpty() || entries.containsKey(key)) continue
             val size = file.length()
@@ -329,6 +428,7 @@ internal class CacheStorageIndex(
                 pinned = false,
             )
             entries[key] = record
+            knownPaths.add(file.absolutePath)
             totalCachedBytes += size
             recoveredAny = true
         }
@@ -340,9 +440,10 @@ internal class CacheStorageIndex(
     private fun schedulePersistIndexLocked(immediate: Boolean = false) {
         pendingPersistFuture?.cancel(false)
         val delayMs = if (immediate) 0L else 120L
+        val targetSubdir = config.cacheSubdirectory
         if (!persistScheduler.isShutdown) {
             pendingPersistFuture = persistScheduler.schedule(
-                { flushIndexNow() },
+                { flushIndexNow(targetSubdir) },
                 delayMs,
                 TimeUnit.MILLISECONDS,
             )
@@ -350,42 +451,47 @@ internal class CacheStorageIndex(
     }
 
     /**
-     * 立即将当前内存索引原子持久化到磁盘。
+     * 立即将当前内存索引原子持久化到指定子目录（串行加锁 + 唯一临时文件 + 原子重命名）。
      *
-     * Immediately flushes the in-memory cache index atomically to disk.
+     * Immediately flushes the in-memory cache index atomically to [targetSubdir].
      */
-    fun flushIndexNow() {
+    fun flushIndexNow(targetSubdir: String = config.cacheSubdirectory) {
         if (baseCacheDirProvider() == null) return
-        val snapshotEntries: List<CacheRecord>
-        val snapshotHit: Long
-        val snapshotMiss: Long
-        val snapshotEviction: Long
-        val indexFile: File
-        synchronized(indexLock) {
-            snapshotEntries = entries.values.map { it.copy() }
-            snapshotHit = hitCount
-            snapshotMiss = missCount
-            snapshotEviction = evictionCount
-            indexFile = getIndexFile()
-        }
-        try {
-            val root = JSONObject()
-            root.put("hitCount", snapshotHit)
-            root.put("missCount", snapshotMiss)
-            root.put("evictionCount", snapshotEviction)
-            val arr = JSONArray()
-            for (record in snapshotEntries) {
-                arr.put(record.toJson())
+        synchronized(persistLock) {
+            val snapshotEntries: List<CacheRecord>
+            val snapshotHit: Long
+            val snapshotMiss: Long
+            val snapshotEviction: Long
+            val indexFile: File
+            synchronized(indexLock) {
+                if (targetSubdir != config.cacheSubdirectory && !indexLoaded) {
+                    return
+                }
+                snapshotEntries = entries.values.map { it.copy() }
+                snapshotHit = hitCount
+                snapshotMiss = missCount
+                snapshotEviction = evictionCount
+                indexFile = getIndexFile(targetSubdir)
             }
-            root.put("entries", arr)
-            val tmpFile = File(indexFile.parentFile, "cache_index_v1.json.tmp")
-            val jsonText = root.toString()
-            tmpFile.writeText(jsonText, Charsets.UTF_8)
-            if (!tmpFile.renameTo(indexFile)) {
-                indexFile.writeText(jsonText, Charsets.UTF_8)
-                tmpFile.delete()
+            try {
+                val root = JSONObject()
+                root.put("hitCount", snapshotHit)
+                root.put("missCount", snapshotMiss)
+                root.put("evictionCount", snapshotEviction)
+                val arr = JSONArray()
+                for (record in snapshotEntries) {
+                    arr.put(record.toJson())
+                }
+                root.put("entries", arr)
+                val tmpFile = File(indexFile.parentFile, "cache_index_v1.json.${System.nanoTime()}.tmp")
+                val jsonText = root.toString()
+                tmpFile.writeText(jsonText, Charsets.UTF_8)
+                if (!tmpFile.renameTo(indexFile)) {
+                    indexFile.writeText(jsonText, Charsets.UTF_8)
+                    tmpFile.delete()
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
     }
 
@@ -442,9 +548,9 @@ internal class CacheStorageIndex(
     }
 
     /**
-     * 检查缓存命中或记录一次缓存未命中，并返回已有记录（供 304 重校验或错误回退使用）。
+     * 检查缓存命中或记录一次缓存未命中，并返回已有记录的只读副本（供 304 重校验或错误回退使用）。
      *
-     * Checks for a fresh hit or records a cache miss, returning any existing on-disk record.
+     * Checks for a fresh hit or records a cache miss, returning a snapshot copy of any existing record.
      */
     fun lookupOrRecordMiss(
         key: String,
@@ -457,7 +563,7 @@ internal class CacheStorageIndex(
             val found = entries[key]
             var existingRecord: CacheRecord? = null
             if (found != null && File(found.filePath).exists()) {
-                existingRecord = found
+                existingRecord = found.copy()
                 if (!forceRefresh && !found.isExpired(startMs)) {
                     found.lastAccessedAtMs = startMs
                     found.hitCount += 1L
@@ -475,7 +581,7 @@ internal class CacheStorageIndex(
                         chunkCount = 1L,
                         threadsUsed = 1L,
                     )
-                    return Pair(hit, existingRecord)
+                    return Pair(hit, found.copy())
                 }
             }
             missCount += 1L
@@ -484,9 +590,10 @@ internal class CacheStorageIndex(
     }
 
     /**
-     * 更新 304 Not Modified 重校验后的缓存元数据并返回传输对象。
+     * 更新 304 Not Modified 重校验后的缓存元数据；若磁盘文件已不存在则返回 `null` 以触发完整重下。
      *
-     * Updates cache metadata after a 304 Not Modified response and returns the updated wire entry.
+     * Updates cache metadata after a 304 Not Modified response, returning `null` if the backing file
+     * no longer exists on disk so the caller can perform a full re-download.
      */
     fun updateAfter304(
         key: String,
@@ -497,18 +604,31 @@ internal class CacheStorageIndex(
         newLastModified: String?,
         tag: String?,
         pinned: Boolean,
-    ): WireCacheEntry {
+    ): WireCacheEntry? {
         return synchronized(indexLock) {
-            existing.lastAccessedAtMs = now
-            existing.expiresAtMs = now + ttlSec * 1000L
-            existing.hitCount += 1L
-            existing.eTag = newETag ?: existing.eTag
-            existing.lastModified = newLastModified ?: existing.lastModified
-            if (tag != null) existing.tag = tag
-            if (pinned) existing.pinned = true
-            entries[key] = existing
+            val current = entries[key]
+            val target = (current ?: existing).copy()
+            if (!File(target.filePath).exists()) {
+                if (current != null) {
+                    entries.remove(key)
+                    totalCachedBytes = (totalCachedBytes - current.sizeBytes).coerceAtLeast(0L)
+                    schedulePersistIndexLocked()
+                }
+                return@synchronized null
+            }
+            target.lastAccessedAtMs = now
+            target.expiresAtMs = now + ttlSec * 1000L
+            target.hitCount += 1L
+            target.eTag = newETag ?: target.eTag
+            target.lastModified = newLastModified ?: target.lastModified
+            if (tag != null) target.tag = tag
+            if (pinned) target.pinned = true
+            if (current == null) {
+                totalCachedBytes += target.sizeBytes
+            }
+            entries[key] = target
             schedulePersistIndexLocked()
-            existing.toWire()
+            target.toWire()
         }
     }
 
@@ -518,17 +638,14 @@ internal class CacheStorageIndex(
      * Inserts or updates a cache record and enforces disk quotas when `autoTrimOnWrite` is enabled.
      */
     fun putRecord(record: CacheRecord, immediatePersist: Boolean): WireCacheEntry {
-        val oldPathToDelete: String?
-        val wireEntry = synchronized(indexLock) {
+        return synchronized(indexLock) {
             val old = entries[record.key]
-            var stalePath: String? = null
             if (old != null) {
-                totalCachedBytes -= old.sizeBytes
+                totalCachedBytes = (totalCachedBytes - old.sizeBytes).coerceAtLeast(0L)
                 if (old.filePath != record.filePath) {
-                    stalePath = old.filePath
+                    File(old.filePath).delete()
                 }
             }
-            oldPathToDelete = stalePath
             entries[record.key] = record
             totalCachedBytes += record.sizeBytes
             if (config.autoTrimOnWrite) {
@@ -537,10 +654,6 @@ internal class CacheStorageIndex(
             schedulePersistIndexLocked(immediate = immediatePersist)
             record.toWire()
         }
-        if (oldPathToDelete != null) {
-            File(oldPathToDelete).delete()
-        }
-        return wireEntry
     }
 
     /**
@@ -622,62 +735,53 @@ internal class CacheStorageIndex(
         }
     }
 
-    /** 删除单条缓存记录及对应磁盘文件 / Removes a single cache record and deletes its disk file. */
+    /** 删除单条缓存记录及对应磁盘文件（在锁内删除防止 ABA 误删新写入文件）/ Removes a single cache record safely. */
     fun removeFile(key: String): Boolean {
-        val removed = synchronized(indexLock) {
-            val existing = entries.remove(key) ?: return@synchronized null
+        return synchronized(indexLock) {
+            val existing = entries.remove(key) ?: return@synchronized false
             totalCachedBytes = (totalCachedBytes - existing.sizeBytes).coerceAtLeast(0L)
+            File(existing.filePath).delete()
             schedulePersistIndexLocked()
-            existing
-        } ?: return false
-        File(removed.filePath).delete()
-        return true
+            true
+        }
     }
 
     /** 按标签批量删除缓存条目 / Removes all cache entries matching [tag]. */
     fun removeByTag(tag: String): Long {
-        val paths = mutableListOf<String>()
-        val count = synchronized(indexLock) {
+        return synchronized(indexLock) {
             val keys = entries.values.filter { it.tag == tag }.map { it.key }
             for (k in keys) {
                 val removed = entries.remove(k)
                 if (removed != null) {
                     totalCachedBytes = (totalCachedBytes - removed.sizeBytes).coerceAtLeast(0L)
-                    paths.add(removed.filePath)
+                    File(removed.filePath).delete()
                 }
             }
             if (keys.isNotEmpty()) schedulePersistIndexLocked()
             keys.size.toLong()
         }
-        for (path in paths) File(path).delete()
-        return count
     }
 
     /** 清理全部过期缓存条目与过期断点 / Removes all expired cache entries and expired partials. */
     fun removeExpired(): Long {
         cleanupExpiredPartialFiles()
-        val paths = mutableListOf<String>()
-        val removedCount = synchronized(indexLock) {
-            val removed = removeExpiredLocked(paths)
+        return synchronized(indexLock) {
+            val removed = removeExpiredLocked(protectedKey = null)
             if (removed > 0) schedulePersistIndexLocked()
             removed.toLong()
         }
-        for (path in paths) File(path).delete()
-        return removedCount
     }
 
-    private fun removeExpiredLocked(deletedPathsOut: MutableList<String>? = null): Int {
+    private fun removeExpiredLocked(protectedKey: String? = null): Int {
         val now = System.currentTimeMillis()
-        val expiredKeys = entries.values.filter { !it.pinned && it.isExpired(now) }.map { it.key }
+        val expiredKeys = entries.values
+            .filter { !it.pinned && it.key != protectedKey && it.isExpired(now) }
+            .map { it.key }
         for (k in expiredKeys) {
             val removed = entries.remove(k)
             if (removed != null) {
                 totalCachedBytes = (totalCachedBytes - removed.sizeBytes).coerceAtLeast(0L)
-                if (deletedPathsOut != null) {
-                    deletedPathsOut.add(removed.filePath)
-                } else {
-                    File(removed.filePath).delete()
-                }
+                File(removed.filePath).delete()
             }
         }
         evictionCount += expiredKeys.size
@@ -686,37 +790,31 @@ internal class CacheStorageIndex(
 
     /** 将磁盘缓存裁剪至指定字节上限以内 / Trims the cache to at most [maxBytes]. */
     fun trimToSize(maxBytes: Long): Long {
-        val paths = mutableListOf<String>()
-        val evicted = synchronized(indexLock) {
-            val count = enforceQuotaLocked(maxBytes, null, checkOnlyFastPath = false, paths)
+        return synchronized(indexLock) {
+            val count = enforceQuotaLocked(maxBytes, null, checkOnlyFastPath = false)
             if (count > 0) schedulePersistIndexLocked()
             count.toLong()
         }
-        for (path in paths) File(path).delete()
-        return evicted
     }
 
     /** 按当前配置的全局磁盘上限执行配额清理 / Enforces the configured global disk quota. */
     fun enforceConfiguredQuota() {
-        val paths = mutableListOf<String>()
         synchronized(indexLock) {
-            enforceQuotaLocked(config.maxDiskCacheBytes, null, checkOnlyFastPath = false, paths)
+            enforceQuotaLocked(config.maxDiskCacheBytes, null, checkOnlyFastPath = false)
             schedulePersistIndexLocked()
         }
-        for (path in paths) File(path).delete()
     }
 
     private fun enforceQuotaLocked(
         targetMaxBytes: Long,
         protectedKey: String?,
         checkOnlyFastPath: Boolean,
-        deletedPathsOut: MutableList<String>? = null,
     ): Int {
         if (checkOnlyFastPath && totalCachedBytes <= targetMaxBytes && entries.size <= config.maxEntries) {
             return 0
         }
 
-        var evicted = removeExpiredLocked(deletedPathsOut)
+        var evicted = removeExpiredLocked(protectedKey = protectedKey)
         if (config.evictionPolicy == "ttlOnly") return evicted
         if (totalCachedBytes <= targetMaxBytes && entries.size <= config.maxEntries) return evicted
 
@@ -737,11 +835,7 @@ internal class CacheStorageIndex(
             if (totalCachedBytes <= targetMaxBytes && entries.size <= config.maxEntries) break
             val removed = entries.remove(candidate.key)
             if (removed != null) {
-                if (deletedPathsOut != null) {
-                    deletedPathsOut.add(removed.filePath)
-                } else {
-                    File(removed.filePath).delete()
-                }
+                File(removed.filePath).delete()
                 totalCachedBytes = (totalCachedBytes - removed.sizeBytes).coerceAtLeast(0L)
                 evicted += 1
                 evictionCount += 1L
@@ -752,21 +846,18 @@ internal class CacheStorageIndex(
 
     /** 清空缓存条目（可选择是否包含已固定条目）/ Clears cache entries, optionally including pinned items. */
     fun clearAll(includePinned: Boolean): Long {
-        val paths = mutableListOf<String>()
-        val removedCount = synchronized(indexLock) {
+        return synchronized(indexLock) {
             val keys = entries.values.filter { includePinned || !it.pinned }.map { it.key }
             for (k in keys) {
                 val removed = entries.remove(k)
                 if (removed != null) {
                     totalCachedBytes = (totalCachedBytes - removed.sizeBytes).coerceAtLeast(0L)
-                    paths.add(removed.filePath)
+                    File(removed.filePath).delete()
                 }
             }
             schedulePersistIndexLocked(immediate = true)
             keys.size.toLong()
         }
-        for (path in paths) File(path).delete()
-        return removedCount
     }
 
     /** 列出匹配条件的缓存条目（按最近访问时间倒序）/ Lists matching cache entries sorted by recency. */
@@ -818,7 +909,19 @@ internal class CacheStorageIndex(
 
     /** 在插件卸载时刷盘并关闭索引调度线程 / Flushes pending writes and shuts down the scheduler. */
     fun shutdown() {
+        synchronized(indexLock) {
+            pendingPersistFuture?.cancel(false)
+            pendingPersistFuture = null
+        }
         flushIndexNow()
         persistScheduler.shutdown()
+    }
+
+    companion object {
+        private fun newPersistScheduler(): ScheduledExecutorService {
+            return Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "xuehua-cache-index").apply { isDaemon = true }
+            }
+        }
     }
 }

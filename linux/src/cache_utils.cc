@@ -7,8 +7,10 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
+#include <climits>
 #include <cstdlib>
 #include <sstream>
 
@@ -81,6 +83,57 @@ std::string SanitizeHeaderName(const std::string& name) {
   return out;
 }
 
+std::string SafeFileStem(const std::string& key) {
+  bool safe = !key.empty() && key.size() <= 120;
+  if (safe) {
+    for (char ch : key) {
+      const unsigned char c = static_cast<unsigned char>(ch);
+      if (!(std::isalnum(c) || ch == '_' || ch == '-')) {
+        safe = false;
+        break;
+      }
+    }
+  }
+  if (safe) {
+    const std::string lower = AsciiLower(key);
+    if (lower == "cache_index_v1" || lower == "con" || lower == "prn" ||
+        lower == "aux" || lower == "nul") {
+      safe = false;
+    } else if (lower.size() == 4 &&
+               (lower.rfind("com", 0) == 0 || lower.rfind("lpt", 0) == 0) &&
+               lower[3] >= '1' && lower[3] <= '9') {
+      safe = false;
+    }
+  }
+  if (safe) return key;
+  return "k_" + ComputeGLibHash(reinterpret_cast<const uint8_t*>(key.data()),
+                                key.size(), "sha256");
+}
+
+std::string SanitizeCacheSubdirectory(const std::string& raw) {
+  static constexpr const char* kDefaultSubdir = "xue_hua_network_cache";
+  const std::string trimmed = TrimAscii(raw);
+  if (trimmed.empty() || trimmed == "." || trimmed == "..") {
+    return kDefaultSubdir;
+  }
+  if (trimmed.find("..") != std::string::npos) {
+    return kDefaultSubdir;
+  }
+  for (char ch : trimmed) {
+    const unsigned char c = static_cast<unsigned char>(ch);
+    if (c < 0x20 || c == 0x7F || ch == '/' || ch == '\\' || ch == ':') {
+      return kDefaultSubdir;
+    }
+  }
+  return trimmed;
+}
+
+std::string UniqueTempSuffix() {
+  static std::atomic<uint64_t> counter{0};
+  const uint64_t seq = counter.fetch_add(1, std::memory_order_relaxed);
+  return std::to_string(CurrentTimeMs()) + "_" + std::to_string(seq);
+}
+
 bool EndsWith(const std::string& value, const std::string& suffix) {
   return value.size() >= suffix.size() &&
          value.compare(value.size() - suffix.size(), suffix.size(), suffix) ==
@@ -88,11 +141,13 @@ bool EndsWith(const std::string& value, const std::string& suffix) {
 }
 
 bool IsTransientFileName(const std::string& name) {
-  return EndsWith(name, ".partial") || EndsWith(name, ".partial.meta") ||
-         EndsWith(name, ".partial.meta.tmp") || EndsWith(name, ".part") ||
-         EndsWith(name, ".meta") || EndsWith(name, ".tmp") ||
-         EndsWith(name, ".hdr") || EndsWith(name, ".json") ||
-         name == "cache_index_v1.tsv";
+  const auto slash = name.find_last_of('/');
+  const std::string base =
+      (slash == std::string::npos) ? name : name.substr(slash + 1);
+  return EndsWith(base, ".partial") || EndsWith(base, ".partial.meta") ||
+         EndsWith(base, ".partial.meta.tmp") || EndsWith(base, ".part") ||
+         EndsWith(base, ".meta") || EndsWith(base, ".tmp") ||
+         EndsWith(base, ".hdr") || base == "cache_index_v1.tsv";
 }
 
 bool IsWeakETag(const std::string& etag) {
@@ -188,8 +243,16 @@ std::string InferExtension(const std::string& url,
   while (!clean_ext.empty() && clean_ext.front() == '.') {
     clean_ext.erase(clean_ext.begin());
   }
-  if (!clean_ext.empty()) {
-    return AsciiLower(clean_ext);
+  if (!clean_ext.empty() && clean_ext.size() <= 16) {
+    const std::string lower_ext = AsciiLower(clean_ext);
+    bool valid = true;
+    for (char c : lower_ext) {
+      if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) return lower_ext;
   }
   const auto q_pos = url.find_first_of("?#");
   const std::string path =
@@ -231,20 +294,43 @@ std::string InferExtension(const std::string& url,
 std::optional<int64_t> ParseMaxAgeSeconds(const std::string& cache_control) {
   if (cache_control.empty()) return std::nullopt;
   const std::string lower = AsciiLower(cache_control);
-  const size_t pos = lower.find("max-age=");
-  if (pos == std::string::npos) return std::nullopt;
-  size_t idx = pos + 8;
-  if (idx >= lower.size() ||
-      !std::isdigit(static_cast<unsigned char>(lower[idx]))) {
-    return std::nullopt;
+  size_t search_from = 0;
+  while (search_from < lower.size()) {
+    const size_t pos = lower.find("max-age", search_from);
+    if (pos == std::string::npos) return std::nullopt;
+    const bool boundary_ok =
+        (pos == 0) || lower[pos - 1] == ',' ||
+        std::isspace(static_cast<unsigned char>(lower[pos - 1]));
+    size_t idx = pos + 7;
+    while (idx < lower.size() &&
+           std::isspace(static_cast<unsigned char>(lower[idx]))) {
+      idx++;
+    }
+    if (boundary_ok && idx < lower.size() && lower[idx] == '=') {
+      idx++;
+      while (idx < lower.size() &&
+             std::isspace(static_cast<unsigned char>(lower[idx]))) {
+        idx++;
+      }
+      if (idx < lower.size() &&
+          std::isdigit(static_cast<unsigned char>(lower[idx]))) {
+        int64_t val = 0;
+        while (idx < lower.size() &&
+               std::isdigit(static_cast<unsigned char>(lower[idx]))) {
+          const int digit = lower[idx] - '0';
+          if (val <= (INT64_MAX - digit) / 10) {
+            val = val * 10 + digit;
+          } else {
+            val = INT64_MAX;
+          }
+          idx++;
+        }
+        return val;
+      }
+    }
+    search_from = pos + 7;
   }
-  int64_t val = 0;
-  while (idx < lower.size() &&
-         std::isdigit(static_cast<unsigned char>(lower[idx]))) {
-    val = val * 10 + (lower[idx] - '0');
-    idx++;
-  }
-  return val;
+  return std::nullopt;
 }
 
 ContentRangeInfo ParseContentRange(const std::string& raw) {
@@ -261,6 +347,7 @@ ContentRangeInfo ParseContentRange(const std::string& raw) {
   if (total_str != "*") {
     try {
       info.total = std::stoll(total_str);
+      if (info.total < 0) return info;
     } catch (...) {
       return info;
     }
@@ -275,7 +362,8 @@ ContentRangeInfo ParseContentRange(const std::string& raw) {
   try {
     info.start = std::stoll(TrimAscii(span.substr(0, dash)));
     info.end = std::stoll(TrimAscii(span.substr(dash + 1)));
-    if (info.start >= 0 && info.end >= info.start) {
+    if (info.start >= 0 && info.end >= info.start &&
+        (info.total < 0 || info.end < info.total)) {
       info.valid = true;
     }
   } catch (...) {
@@ -345,6 +433,9 @@ HttpHeaderMeta ParseHeaderFile(const std::string& header_path) {
   }
   if (auto it = headers.find("content-range"); it != headers.end()) {
     meta.content_range = it->second;
+  }
+  if (auto it = headers.find("content-encoding"); it != headers.end()) {
+    meta.content_encoding = it->second;
   }
   if (auto it = headers.find("content-length"); it != headers.end()) {
     try {

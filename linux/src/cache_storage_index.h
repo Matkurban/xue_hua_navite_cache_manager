@@ -100,13 +100,14 @@ LookupForDownloadResult LookupForDownload(const std::string& key,
                                           int64_t now_ms,
                                           bool record_miss);
 
-/// 收到 HTTP 304 后刷新已有缓存条目的过期时间、校验器与命中统计。
-/// Refreshes TTL, validators, and hit counters for an existing entry on 304.
-LinuxCacheRecord RefreshEntryOn304(const std::string& key,
-                                   const LinuxCacheRecord& fallback_existing,
-                                   const DownloadRequest& request,
-                                   const HttpHeaderMeta& meta,
-                                   const ConfigSnapshot& cfg);
+/// 收到 HTTP 304 后刷新已有缓存条目的过期时间、校验器与命中统计；若磁盘文件丢失则清理幽灵记录并返回空。
+/// Refreshes TTL, validators, and hit counters on 304; removes ghost record and returns `std::nullopt` if missing.
+std::optional<LinuxCacheRecord> RefreshEntryOn304(
+    const std::string& key,
+    const LinuxCacheRecord& fallback_existing,
+    const DownloadRequest& request,
+    const HttpHeaderMeta& meta,
+    const ConfigSnapshot& cfg);
 
 /// 将新写入磁盘的缓存条目插入或更新至索引，并按需触发配额淘汰。
 /// Upserts a newly cached record into the index and enforces quota if enabled.

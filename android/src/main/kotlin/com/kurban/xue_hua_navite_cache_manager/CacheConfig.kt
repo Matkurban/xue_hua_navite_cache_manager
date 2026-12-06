@@ -25,7 +25,7 @@ internal class CacheConfig {
     var evictionPolicy: String = "lru"
 
     @Volatile
-    var cacheSubdirectory: String = "xue_hua_network_cache"
+    var cacheSubdirectory: String = CacheCryptoUtils.DEFAULT_CACHE_SUBDIRECTORY
 
     @Volatile
     var maxConcurrentDownloads: Int = 4
@@ -76,39 +76,44 @@ internal class CacheConfig {
      * 将 Pigeon 传输层配置应用到当前配置对象，并返回需要联动调整的变更信息。
      *
      * Applies a Pigeon wire configuration payload and returns flags describing structural changes.
+     * 子目录变更由调用方在刷盘旧目录后再原子切换，避免跨目录覆盖索引。
+     * Subdirectory switches are returned without mutating [cacheSubdirectory] immediately so the
+     * caller can flush the previous directory first.
      *
      * @param wire 传输层配置对象 / Wire configuration payload.
      * @return 配置变更摘要 / Summary of structural changes requiring pool or directory updates.
      */
     fun applyWireConfig(wire: WireCacheManagerConfig): ConfigApplyResult {
         val prevSubdir = cacheSubdirectory
+        val nextSubdir = CacheCryptoUtils.sanitizeCacheSubdirectory(wire.cacheSubdirectory)
         val prevConcurrency = maxConcurrentDownloads
         val prevMaxConnections = maxTotalDownloadConnections
 
-        maxDiskCacheBytes = wire.maxDiskCacheBytes
-        maxEntries = wire.maxEntries.toInt().coerceAtLeast(1)
-        defaultTtlSeconds = wire.defaultTtlSeconds
+        maxDiskCacheBytes = wire.maxDiskCacheBytes.coerceAtLeast(1L)
+        maxEntries = wire.maxEntries.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        defaultTtlSeconds = wire.defaultTtlSeconds.coerceAtLeast(0L)
         evictionPolicy = CacheCryptoUtils.fromWireEvictionPolicy(wire.evictionPolicy)
-        cacheSubdirectory = wire.cacheSubdirectory.takeIf { it.isNotBlank() } ?: cacheSubdirectory
-        maxConcurrentDownloads = wire.maxConcurrentDownloads.toInt().coerceAtLeast(1)
-        connectTimeoutMs = wire.connectTimeoutMs.toInt().coerceAtLeast(0)
-        readTimeoutMs = wire.readTimeoutMs.toInt().coerceAtLeast(0)
+        maxConcurrentDownloads = wire.maxConcurrentDownloads.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        connectTimeoutMs = wire.connectTimeoutMs.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        readTimeoutMs = wire.readTimeoutMs.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         defaultHeaders = HashMap(wire.defaultHeaders)
         respectHttpCacheHeaders = wire.respectHttpCacheHeaders
         autoTrimOnWrite = wire.autoTrimOnWrite
 
         enableChunkedDownload = wire.enableChunkedDownload
-        chunkDownloadThreads = wire.chunkDownloadThreads.toInt().coerceAtLeast(1)
+        chunkDownloadThreads = wire.chunkDownloadThreads.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
         minChunkedDownloadBytes = wire.minChunkedDownloadBytes.coerceAtLeast(1L)
         chunkSizeBytes = wire.chunkSizeBytes.coerceAtLeast(64L * 1024L)
         enableResumableDownload = wire.enableResumableDownload
-        maxChunkRetries = wire.maxChunkRetries.toInt().coerceAtLeast(0)
+        maxChunkRetries = wire.maxChunkRetries.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         chunkRetryDelayMs = wire.chunkRetryDelayMs.coerceAtLeast(0L)
         incompleteDownloadTtlSeconds = wire.incompleteDownloadTtlSeconds.coerceAtLeast(0L)
-        maxTotalDownloadConnections = wire.maxTotalDownloadConnections.toInt().coerceAtLeast(1)
+        maxTotalDownloadConnections = wire.maxTotalDownloadConnections.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
 
         return ConfigApplyResult(
-            subdirectoryChanged = prevSubdir != cacheSubdirectory,
+            subdirectoryChanged = prevSubdir != nextSubdir,
+            previousSubdirectory = prevSubdir,
+            nextSubdirectory = nextSubdir,
             concurrencyChanged = prevConcurrency != maxConcurrentDownloads,
             maxConnectionsChanged = prevMaxConnections != maxTotalDownloadConnections,
         )
@@ -121,6 +126,8 @@ internal class CacheConfig {
      */
     internal data class ConfigApplyResult(
         val subdirectoryChanged: Boolean,
+        val previousSubdirectory: String,
+        val nextSubdirectory: String,
         val concurrencyChanged: Boolean,
         val maxConnectionsChanged: Boolean,
     )

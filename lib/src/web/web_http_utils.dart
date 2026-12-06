@@ -138,10 +138,10 @@ final class WebHttpUtils {
     return chunks;
   }
 
-  /// 可被暂停/取消立即打断的延迟等待。
+  /// 可被暂停/取消/致命错误立即打断的延迟等待。
   ///
   /// Sleeps for up to [delayMs] milliseconds in 50 ms slices, returning early
-  /// if [control] is paused or canceled.
+  /// if [control] is paused, canceled, or failed.
   ///
   /// 参数 / Parameters:
   /// - [delayMs]: 等待毫秒数 / Target delay in milliseconds.
@@ -153,7 +153,7 @@ final class WebHttpUtils {
     if (delayMs <= 0) return;
     const int stepMs = 50;
     int remaining = delayMs;
-    while (remaining > 0 && !control.isStopped) {
+    while (remaining > 0 && !control.isAborted) {
       final int slice = math.min(stepMs, remaining);
       await Future<void>.delayed(Duration(milliseconds: slice));
       remaining -= slice;

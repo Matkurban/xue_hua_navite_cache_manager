@@ -120,5 +120,69 @@ TEST(XueHuaNaviteCacheManagerPlugin, ConnectionSemaphoreInterruptiblePause) {
   sem.Release();
 }
 
+TEST(XueHuaNaviteCacheManagerPlugin, SafeFileStemSubdirAndTransientJson) {
+  EXPECT_EQ(xue_hua_cache::SafeFileStem("avatar_123-ok"), "avatar_123-ok");
+
+  const std::string traversal = xue_hua_cache::SafeFileStem("../../etc/passwd");
+  EXPECT_EQ(traversal.rfind("k_", 0), 0u);
+  EXPECT_EQ(traversal.size(), 66u);
+
+  for (const std::string& reserved :
+       {"cache_index_v1", "CON", "prn", "Aux", "nul", "COM1", "lpt9"}) {
+    const std::string hashed = xue_hua_cache::SafeFileStem(reserved);
+    EXPECT_EQ(hashed.rfind("k_", 0), 0u);
+    EXPECT_EQ(hashed.size(), 66u);
+  }
+
+  EXPECT_EQ(xue_hua_cache::SanitizeCacheSubdirectory("custom_cache_dir"),
+            "custom_cache_dir");
+  for (const std::string& invalid :
+       {"", " ", ".", "..", "../escape", "a/b", "a\\b", "C:drive"}) {
+    EXPECT_EQ(xue_hua_cache::SanitizeCacheSubdirectory(invalid),
+              "xue_hua_network_cache");
+  }
+
+  EXPECT_FALSE(xue_hua_cache::IsTransientFileName("/tmp/cache/data.json"));
+  EXPECT_TRUE(xue_hua_cache::IsTransientFileName("/tmp/cache/k.partial"));
+  EXPECT_TRUE(xue_hua_cache::IsTransientFileName("/tmp/cache/k.partial.meta"));
+}
+
+TEST(XueHuaNaviteCacheManagerPlugin,
+     ExtensionRangeMaxAgeAndSemaphoreSiblingStop) {
+  EXPECT_EQ(
+      xue_hua_cache::InferExtension("https://example.com/a", "image/png", ".WEBP"),
+      "webp");
+  EXPECT_EQ(xue_hua_cache::InferExtension("https://example.com/a.png",
+                                          "image/jpeg", "../sh"),
+            "png");
+
+  EXPECT_FALSE(xue_hua_cache::ParseContentRange("bytes 0-100/100").valid);
+  EXPECT_FALSE(xue_hua_cache::ParseMaxAgeSeconds("public, s-maxage=999")
+                   .has_value());
+  auto max_age =
+      xue_hua_cache::ParseMaxAgeSeconds("public, s-maxage=999, max-age = 60");
+  ASSERT_TRUE(max_age.has_value());
+  EXPECT_EQ(*max_age, 60);
+
+  xue_hua_cache::ConnectionSemaphore sem(1);
+  auto holder = std::make_shared<xue_hua_cache::DownloadControl>();
+  EXPECT_TRUE(sem.Acquire(holder));
+
+  auto waiter_ctrl = std::make_shared<xue_hua_cache::DownloadControl>();
+  std::atomic<bool> sibling_failed{false};
+  std::atomic<bool> acquired{true};
+  std::thread waiter([&]() {
+    acquired.store(sem.Acquire(waiter_ctrl, [&]() {
+      return sibling_failed.load(std::memory_order_acquire);
+    }));
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(25));
+  sibling_failed.store(true, std::memory_order_release);
+  sem.NotifyAll();
+  waiter.join();
+  EXPECT_FALSE(acquired.load());
+  sem.Release();
+}
+
 }  // namespace test
 }  // namespace xue_hua_navite_cache_manager

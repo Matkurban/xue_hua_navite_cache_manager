@@ -49,7 +49,7 @@ using ProgressCallback = std::function<void(const std::string& key,
 /// - 可中断 `ConnectionPermitLimiter` + `DownloadControl` 活跃 `HINTERNET` 句柄归属权中断，暂停/取消毫秒级生效；
 /// - `chunk.downloaded` 与 `PartialDownloadMeta` 全部在 `coord_mu` 下同步读写，消除 C++ 数据竞争 UB；
 /// - 首片（Chunk 0）读流中途失败自动交由分片重试流程从已落盘偏移续传；
-/// - 即使 `forceRefresh == true`，存在有效未过期断点时仍优先续传并由 `If-Range` 检测远端变更。
+/// - 暂停/取消尚未完全退出的同键请求自动排队等待旧任务收尾后再启动全新下载，避免立即续传误合并。
 class ChunkedDownloadEngine {
  public:
   ChunkedDownloadEngine(CacheStorageIndex* storage,
@@ -80,9 +80,15 @@ class ChunkedDownloadEngine {
   bool PauseDownload(const std::string& key_or_url);
 
  private:
+  struct PendingRequest {
+    WireCacheRequest request;
+    std::function<void(const DownloadOutcome&)> callback;
+  };
+
   struct InFlightDownload {
     std::shared_ptr<DownloadControl> control;
     std::vector<std::function<void(const DownloadOutcome&)>> waiters;
+    std::vector<PendingRequest> pending_after_stop;
   };
 
   DownloadOutcome ExecuteDownload(

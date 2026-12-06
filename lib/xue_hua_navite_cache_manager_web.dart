@@ -84,6 +84,60 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   @override
   Stream<CacheProgressEvent> get progressStream => _progressController.stream;
 
+  /// 构造指定缓存键的持久化逻辑路径（避免将易失效的会话级 `blob:` URL 写入 `localStorage`）。
+  ///
+  /// Builds the persistent logical file path for [key] so session-scoped `blob:` URLs
+  /// are never persisted into `localStorage`.
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 规范化缓存键 / Canonical cache key.
+  ///
+  /// 返回 / Returns:
+  /// 编码后的逻辑路径 / Encoded logical cache path.
+  String _logicalFilePath(String key) =>
+      'web-cache://${_config.cacheSubdirectory}/${Uri.encodeComponent(key)}';
+
+  /// 构造完整文件在 `CacheStorage` 中使用的编码虚拟 URL。
+  ///
+  /// Builds the percent-encoded synthetic `CacheStorage` URL for [key].
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 规范化缓存键 / Canonical cache key.
+  ///
+  /// 返回 / Returns:
+  /// 虚拟缓存请求 URL / Synthetic `CacheStorage` URL.
+  String _browserCacheUrl(String key) =>
+      'https://xuehua.cache.local/${Uri.encodeComponent(key)}';
+
+  /// 确保当前会话内存在指向 [bytes] 的有效 `blob:` 对象 URL。
+  ///
+  /// Ensures a live session-scoped `blob:` object URL exists for [key].
+  ///
+  /// 参数 / Parameters:
+  /// - [key]: 规范化缓存键 / Canonical cache key.
+  /// - [bytes]: 完整文件字节 / File bytes.
+  /// - [mimeType]: 文件 MIME 类型 / File MIME type.
+  ///
+  /// 返回 / Returns:
+  /// 当前会话有效的 `blob:` URL（创建失败时回退逻辑路径）/ Live `blob:` URL or logical fallback path.
+  String _ensureBlobUrl(String key, Uint8List bytes, String mimeType) {
+    final String? existing = _blobUrls[key];
+    if (existing != null && existing.isNotEmpty) {
+      return existing;
+    }
+    try {
+      final web.Blob blob = web.Blob(
+        <JSAny>[bytes.toJS].toJS,
+        web.BlobPropertyBag(type: mimeType),
+      );
+      final String created = web.URL.createObjectURL(blob);
+      _blobUrls[key] = created;
+      return created;
+    } catch (_) {
+      return _logicalFilePath(key);
+    }
+  }
+
   /// 惰性初始化内存索引与断点元数据，并触发一次异步过期断点清理。
   ///
   /// Lazily loads the main cache index and partial checkpoint metadata from
@@ -101,8 +155,28 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
           if (entriesList is List) {
             for (final Object? item in entriesList) {
               if (item is Map) {
-                final CacheEntry entry = CacheEntry.fromMap(
+                final CacheEntry parsed = CacheEntry.fromMap(
                   item.cast<Object?, Object?>(),
+                );
+                final String safePath = parsed.filePath.startsWith('blob:')
+                    ? _logicalFilePath(parsed.key)
+                    : parsed.filePath;
+                final CacheEntry entry = CacheEntry(
+                  key: parsed.key,
+                  url: parsed.url,
+                  filePath: safePath,
+                  sizeBytes: parsed.sizeBytes,
+                  createdAtMs: parsed.createdAtMs,
+                  lastAccessedAtMs: parsed.lastAccessedAtMs,
+                  expiresAtMs: parsed.expiresAtMs,
+                  hitCount: parsed.hitCount,
+                  tag: parsed.tag,
+                  mimeType: parsed.mimeType,
+                  eTag: parsed.eTag,
+                  lastModified: parsed.lastModified,
+                  checksum: parsed.checksum,
+                  checksumAlgorithm: parsed.checksumAlgorithm,
+                  pinned: parsed.pinned,
                 );
                 _index[entry.key] = entry;
                 _totalCachedBytes += entry.sizeBytes;
@@ -158,16 +232,24 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     );
   }
 
-  /// 将主缓存索引与统计计数序列化并写入 `localStorage`。
+  /// 将主缓存索引与统计计数序列化并写入 `localStorage`（仅持久化逻辑路径而非会话 `blob:` URL）。
   ///
-  /// Serializes and writes the primary cache index and stats counters to `localStorage`.
+  /// Serializes and writes the primary cache index and stats counters to `localStorage`,
+  /// storing logical paths instead of ephemeral session `blob:` URLs.
   void _flushIndexToStorage() {
     try {
+      final List<Map<String, Object?>> serializedEntries = _index.values
+          .map((CacheEntry e) {
+            final Map<String, Object?> map = e.toMap();
+            map['filePath'] = _logicalFilePath(e.key);
+            return map;
+          })
+          .toList(growable: false);
       final String payload = jsonEncode(<String, Object?>{
         'hitCount': _hitCount,
         'missCount': _missCount,
         'evictionCount': _evictionCount,
-        'entries': _index.values.map((e) => e.toMap()).toList(),
+        'entries': serializedEntries,
       });
       web.window.localStorage.setItem(_storageKey, payload);
     } catch (_) {}
@@ -209,9 +291,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return CacheHashUtils.sha256String(keyOrUrl);
   }
 
-  /// 构造指定缓存键与分片序号在 `CacheStorage` 中的虚拟 URL 键。
+  /// 构造指定缓存键与分片序号在 `CacheStorage` 中的编码虚拟 URL 键。
   ///
-  /// Builds the synthetic `CacheStorage` URL key for chunk [index] of [key].
+  /// Builds the percent-encoded synthetic `CacheStorage` URL key for chunk [index] of [key].
   ///
   /// 参数 / Parameters:
   /// - [key]: 缓存键 / Cache key.
@@ -220,7 +302,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   /// 返回 / Returns:
   /// 虚拟分片请求 URL / Synthetic chunk URL string.
   String _partialChunkCacheUrl(String key, int index) =>
-      'https://xuehua.cache.partial/$key/chunk_$index';
+      'https://xuehua.cache.partial/${Uri.encodeComponent(key)}/chunk_$index';
 
   /// 将已下载的分片字节写入内存映射与 `CacheStorage` 断点桶。
   ///
@@ -380,32 +462,45 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
                   as web.HeadersInit,
         ),
       );
-      await cache.put('https://xuehua.cache.local/$key'.toJS, response).toDart;
+      await cache.put(_browserCacheUrl(key).toJS, response).toDart;
     } catch (_) {}
   }
 
-  /// 从内存或浏览器 `CacheStorage` 读取完整缓存文件字节。
+  /// 从内存或浏览器 `CacheStorage` 读取完整缓存文件字节，并按需确保当前会话有效的 `blob:` URL。
   ///
-  /// Reads cached file bytes for [key] from memory or browser `CacheStorage`.
+  /// Reads cached file bytes for [key] from memory or browser `CacheStorage`,
+  /// lazily creating a live session `blob:` URL when bytes are found.
   ///
   /// 参数 / Parameters:
   /// - [key]: 缓存键 / Cache key.
+  /// - [mimeType]: 可选 MIME 类型 / Optional MIME type for `Blob` creation.
   ///
   /// 返回 / Returns:
   /// 命中时返回字节数组，否则返回 `null` / Cached bytes if found, otherwise `null`.
-  Future<Uint8List?> _readBrowserCacheBytes(String key) async {
+  Future<Uint8List?> _readBrowserCacheBytes(
+    String key, {
+    String? mimeType,
+  }) async {
     final Uint8List? mem = _memoryBlobs[key];
-    if (mem != null) return mem;
+    if (mem != null) {
+      _ensureBlobUrl(key, mem, mimeType ?? 'application/octet-stream');
+      return mem;
+    }
     try {
       final web.Cache cache =
           await web.window.caches.open(_config.cacheSubdirectory).toDart;
       final web.Response? response = await cache
-          .match('https://xuehua.cache.local/$key'.toJS)
+          .match(_browserCacheUrl(key).toJS)
           .toDart;
       if (response != null) {
         final JSArrayBuffer buffer = await response.arrayBuffer().toDart;
         final Uint8List data = buffer.toDart.asUint8List();
         _memoryBlobs[key] = data;
+        final String resolvedMime =
+            mimeType ??
+            response.headers.get('content-type')?.split(';').first.trim() ??
+            'application/octet-stream';
+        _ensureBlobUrl(key, data, resolvedMime);
         return data;
       }
     } catch (_) {}
@@ -429,20 +524,44 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     try {
       final web.Cache cache =
           await web.window.caches.open(_config.cacheSubdirectory).toDart;
-      await cache.delete('https://xuehua.cache.local/$key'.toJS).toDart;
+      await cache.delete(_browserCacheUrl(key).toJS).toDart;
     } catch (_) {}
   }
 
-  /// 应用全局缓存管理器配置并更新连接信号量上限。
+  /// 应用全局缓存管理器配置，在子目录变更时安全刷盘并切换索引存储，并更新连接信号量上限。
   ///
-  /// Applies global cache manager configuration and updates the connection semaphore limit.
+  /// Applies global cache manager configuration, safely switching subdirectories
+  /// before initializing the new index, and updates the connection semaphore limit.
   ///
   /// 参数 / Parameters:
   /// - [config]: 新的全局配置对象 / New global configuration.
   @override
   Future<void> configure(CacheManagerConfig config) async {
-    _ensureInitialized();
+    final String previousSubdir = _config.cacheSubdirectory;
+    final bool wasInitialized = _initialized;
+    if (wasInitialized && previousSubdir != config.cacheSubdirectory) {
+      _persistDebounceTimer?.cancel();
+      _persistDebounceTimer = null;
+      _flushIndexToStorage();
+      for (final String url in _blobUrls.values) {
+        try {
+          web.URL.revokeObjectURL(url);
+        } catch (_) {}
+      }
+      _blobUrls.clear();
+      _index.clear();
+      _partialIndex.clear();
+      _memoryBlobs.clear();
+      _partialMemoryChunks.clear();
+      _totalCachedBytes = 0;
+      _hitCount = 0;
+      _missCount = 0;
+      _evictionCount = 0;
+      _initialized = false;
+    }
+
     _config = config;
+    _ensureInitialized();
     _connectionSemaphore.updateLimit(config.maxTotalDownloadConnections);
     await _purgeExpiredPartials();
     if (_config.autoTrimOnWrite) {
@@ -450,10 +569,10 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     }
   }
 
-  /// 下载并缓存指定网络文件，支持并发去重、分片拉取与断点续传。
+  /// 下载并缓存指定网络文件，支持并发去重、停止态等待隔离、分片拉取与断点续传。
   ///
-  /// Downloads and caches a remote file with request coalescing, concurrent
-  /// Range chunking, and checkpoint resumption.
+  /// Downloads and caches a remote file with request coalescing, stopping-task isolation,
+  /// concurrent Range chunking, and checkpoint resumption.
   ///
   /// 参数 / Parameters:
   /// - [request]: 下载请求参数 / Download request parameters.
@@ -465,8 +584,17 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     _ensureInitialized();
     final String key = _resolveKey(request.url, customKey: request.customKey);
 
-    final Future<CacheFetchResult>? inFlight = _inFlightRequests[key];
-    if (inFlight != null) {
+    while (true) {
+      final Future<CacheFetchResult>? inFlight = _inFlightRequests[key];
+      if (inFlight == null) {
+        break;
+      }
+      if (_activeControls[key]?.isStopped == true) {
+        try {
+          await inFlight;
+        } catch (_) {}
+        continue;
+      }
       return inFlight;
     }
 
@@ -481,10 +609,10 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     }
   }
 
-  /// 执行单个去重后的下载任务生命周期：缓存命中检查、暂停/取消处理、远端变更自愈与失败回退。
+  /// 执行单个去重后的下载任务生命周期：缓存命中检查、幽灵条目清理、暂停/取消处理、远端变更自愈与失败回退。
   ///
   /// Executes the full deduplicated download lifecycle including cache hit check,
-  /// pause/cancel handling, remote mutation recovery, and stale-cache fallback.
+  /// ghost-entry cleanup, pause/cancel handling, remote mutation recovery, and stale-cache fallback.
   ///
   /// 参数 / Parameters:
   /// - [key]: 规范化缓存键 / Canonical cache key.
@@ -497,29 +625,48 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     CacheRequest request,
   ) async {
     final int startTime = DateTime.now().millisecondsSinceEpoch;
-    final CacheEntry? existing = _index[key];
+    CacheEntry? effectiveExisting = _index[key];
 
-    if (!request.forceRefresh && existing != null && !existing.isExpired) {
-      final Uint8List? bytes = await _readBrowserCacheBytes(key);
-      if (bytes != null) {
+    if (effectiveExisting != null) {
+      final Uint8List? existingBytes = await _readBrowserCacheBytes(
+        key,
+        mimeType: effectiveExisting.mimeType,
+      );
+      if (existingBytes == null) {
+        // Purge ghost index entry whose CacheStorage payload is missing.
+        if (identical(_index[key], effectiveExisting)) {
+          _index.remove(key);
+          _totalCachedBytes = math.max(
+            0,
+            _totalCachedBytes - effectiveExisting.sizeBytes,
+          );
+          _schedulePersistIndex();
+        }
+        effectiveExisting = null;
+      } else if (!request.forceRefresh && !effectiveExisting.isExpired) {
         _hitCount++;
         final int now = DateTime.now().millisecondsSinceEpoch;
+        final String livePath = _ensureBlobUrl(
+          key,
+          existingBytes,
+          effectiveExisting.mimeType ?? 'application/octet-stream',
+        );
         final CacheEntry updated = CacheEntry(
-          key: existing.key,
-          url: existing.url,
-          filePath: _blobUrls[key] ?? existing.filePath,
-          sizeBytes: existing.sizeBytes,
-          createdAtMs: existing.createdAtMs,
+          key: effectiveExisting.key,
+          url: effectiveExisting.url,
+          filePath: livePath,
+          sizeBytes: effectiveExisting.sizeBytes,
+          createdAtMs: effectiveExisting.createdAtMs,
           lastAccessedAtMs: now,
-          expiresAtMs: existing.expiresAtMs,
-          hitCount: existing.hitCount + 1,
-          tag: request.tag ?? existing.tag,
-          mimeType: existing.mimeType,
-          eTag: existing.eTag,
-          lastModified: existing.lastModified,
-          checksum: existing.checksum,
-          checksumAlgorithm: existing.checksumAlgorithm,
-          pinned: request.pinned || existing.pinned,
+          expiresAtMs: effectiveExisting.expiresAtMs,
+          hitCount: effectiveExisting.hitCount + 1,
+          tag: request.tag ?? effectiveExisting.tag,
+          mimeType: effectiveExisting.mimeType,
+          eTag: effectiveExisting.eTag,
+          lastModified: effectiveExisting.lastModified,
+          checksum: effectiveExisting.checksum,
+          checksumAlgorithm: effectiveExisting.checksumAlgorithm,
+          pinned: request.pinned || effectiveExisting.pinned,
         );
         _index[key] = updated;
         _schedulePersistIndex();
@@ -580,7 +727,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
           return await _performDownloadAttempt(
             key: key,
             request: request,
-            existing: existing,
+            existing: effectiveExisting,
             control: control,
             startTime: startTime,
             enableChunked: effectiveEnableChunked,
@@ -589,6 +736,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
             chunkSizeBytes: effectiveChunkSize,
           );
         } on WebRemoteMutationException {
+          if (control.isStopped) {
+            rethrow;
+          }
           await _deletePartialData(key);
           if (hasRestartedAfterMutation) {
             throw PlatformException(
@@ -597,10 +747,29 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
                   'Remote file changed repeatedly during chunked download for ${request.url}',
             );
           }
+          control.failed = false;
           hasRestartedAfterMutation = true;
         }
       }
     } catch (error) {
+      if (control.canceled) {
+        if (control.deletePartialOnCancel) {
+          await _deletePartialData(key);
+        }
+        _progressController.add(
+          CacheProgressEvent(
+            key: key,
+            url: request.url,
+            state: CacheTransferState.canceled,
+            bytesReceived: 0,
+            totalBytes: -1,
+          ),
+        );
+        throw PlatformException(
+          code: 'CANCELED',
+          message: 'Download canceled for ${request.url}',
+        );
+      }
       if (control.paused) {
         final WebPartialMeta? partial = _partialIndex[key];
         _progressController.add(
@@ -620,32 +789,43 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
           message: 'Download paused for ${request.url}',
         );
       }
-      if (control.canceled) {
-        if (control.deletePartialOnCancel) {
-          await _deletePartialData(key);
-        }
-        _progressController.add(
-          CacheProgressEvent(
-            key: key,
-            url: request.url,
-            state: CacheTransferState.canceled,
-            bytesReceived: 0,
-            totalBytes: -1,
-          ),
-        );
-        throw PlatformException(
-          code: 'CANCELED',
-          message: 'Download canceled for ${request.url}',
-        );
-      }
       if (!effectiveEnableResumable) {
         await _deletePartialData(key);
       }
-      if (request.fallbackToCacheOnError && existing != null) {
-        final Uint8List? fallbackBytes = await _readBrowserCacheBytes(key);
+      final bool isChecksumMismatch =
+          error is PlatformException && error.code == 'CHECKSUM_MISMATCH';
+      if (!isChecksumMismatch &&
+          request.fallbackToCacheOnError &&
+          effectiveExisting != null) {
+        final Uint8List? fallbackBytes = await _readBrowserCacheBytes(
+          key,
+          mimeType: effectiveExisting.mimeType,
+        );
         if (fallbackBytes != null) {
+          final String livePath = _ensureBlobUrl(
+            key,
+            fallbackBytes,
+            effectiveExisting.mimeType ?? 'application/octet-stream',
+          );
+          final CacheEntry fallbackEntry = CacheEntry(
+            key: effectiveExisting.key,
+            url: effectiveExisting.url,
+            filePath: livePath,
+            sizeBytes: effectiveExisting.sizeBytes,
+            createdAtMs: effectiveExisting.createdAtMs,
+            lastAccessedAtMs: effectiveExisting.lastAccessedAtMs,
+            expiresAtMs: effectiveExisting.expiresAtMs,
+            hitCount: effectiveExisting.hitCount,
+            tag: effectiveExisting.tag,
+            mimeType: effectiveExisting.mimeType,
+            eTag: effectiveExisting.eTag,
+            lastModified: effectiveExisting.lastModified,
+            checksum: effectiveExisting.checksum,
+            checksumAlgorithm: effectiveExisting.checksumAlgorithm,
+            pinned: effectiveExisting.pinned,
+          );
           return CacheFetchResult(
-            entry: existing,
+            entry: fallbackEntry,
             source: CacheResultSource.staleCacheFallback,
             elapsedMs: DateTime.now().millisecondsSinceEpoch - startTime,
           );
@@ -700,8 +880,6 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   }) async {
     final String? host = Uri.tryParse(request.url)?.host;
 
-    // 1. Check valid local checkpoint regardless of `forceRefresh` so paused
-    // force-refresh downloads resume cleanly while `If-Range` guards freshness.
     if (enableChunked && enableResumable) {
       final WebPartialMeta? saved = _partialIndex[key];
       final int now = DateTime.now().millisecondsSinceEpoch;
@@ -727,7 +905,6 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       }
     }
 
-    // 2. Fall back to single-stream GET when chunking is disabled or host is known unsupported.
     if (!enableChunked ||
         (host != null && _hostsWithoutRangeSupport.contains(host))) {
       return _executeSingleStreamFetch(
@@ -739,7 +916,6 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       );
     }
 
-    // 3. Zero-extra-RTT First-Chunk Range Probe.
     final Map<String, String> headersMap = <String, String>{
       ..._config.defaultHeaders,
       ...request.headers,
@@ -759,10 +935,26 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       }
     }
 
-    web.Response response;
-    await _connectionSemaphore.acquire();
+    final bool acquired = await _connectionSemaphore.acquire(control);
+    if (!acquired || control.isAborted) {
+      if (acquired) {
+        _connectionSemaphore.release();
+      }
+      throw StateError(control.canceled ? 'CANCELED' : 'PAUSED');
+    }
+
+    bool permitHeld = true;
+    void releasePermit() {
+      if (permitHeld) {
+        permitHeld = false;
+        _connectionSemaphore.release();
+      }
+    }
+
     final web.AbortController probeAbort = web.AbortController();
     control.controllers.add(probeAbort);
+
+    web.Response response;
     try {
       response = await web.window
           .fetch(
@@ -776,10 +968,8 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
           .toDart;
     } catch (_) {
       control.controllers.remove(probeAbort);
-      _connectionSemaphore.release();
-      if (control.isStopped) rethrow;
-      // Only mark host as non-Range-supporting if a plain GET succeeds;
-      // otherwise the error was likely an offline/transient network failure.
+      releasePermit();
+      if (control.isAborted) rethrow;
       final CacheFetchResult fallbackResult = await _executeSingleStreamFetch(
         key: key,
         request: request,
@@ -794,6 +984,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     }
 
     try {
+      if (control.isAborted) {
+        throw StateError(control.canceled ? 'CANCELED' : 'PAUSED');
+      }
       final int status = response.status;
       if (status == 304 && existing != null) {
         return _handle304Revalidated(
@@ -827,7 +1020,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
           );
         }
         control.controllers.remove(probeAbort);
-        _connectionSemaphore.release();
+        releasePermit();
         return await _executeSingleStreamFetch(
           key: key,
           request: request,
@@ -840,6 +1033,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       if (status == 200) {
         final Uint8List bytes =
             (await response.arrayBuffer().toDart).toDart.asUint8List();
+        if (control.isAborted) {
+          throw StateError(control.canceled ? 'CANCELED' : 'PAUSED');
+        }
         return await _commitBytes(
           key: key,
           request: request,
@@ -864,9 +1060,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
             WebHttpUtils.parseContentRange(
               response.headers.get('content-range'),
             );
-        if (parsed == null || parsed.start != 0) {
+        if (parsed == null || parsed.start != 0 || parsed.end >= parsed.total) {
           control.controllers.remove(probeAbort);
-          _connectionSemaphore.release();
+          releasePermit();
           return await _executeSingleStreamFetch(
             key: key,
             request: request,
@@ -878,10 +1074,13 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
 
         final Uint8List firstBytes =
             (await response.arrayBuffer().toDart).toDart.asUint8List();
+        if (control.isAborted) {
+          throw StateError(control.canceled ? 'CANCELED' : 'PAUSED');
+        }
         final int expectedFirstLen = parsed.end - parsed.start + 1;
         if (firstBytes.length != expectedFirstLen) {
           control.controllers.remove(probeAbort);
-          _connectionSemaphore.release();
+          releasePermit();
           return await _executeSingleStreamFetch(
             key: key,
             request: request,
@@ -940,7 +1139,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
         _flushPartialIndexToStorage();
 
         control.controllers.remove(probeAbort);
-        _connectionSemaphore.release();
+        releasePermit();
 
         return await _executeChunkedWorkers(
           key: key,
@@ -959,9 +1158,8 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
         details: status,
       );
     } finally {
-      if (control.controllers.remove(probeAbort)) {
-        _connectionSemaphore.release();
-      }
+      control.controllers.remove(probeAbort);
+      releasePermit();
     }
   }
 
@@ -1031,7 +1229,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     );
 
     Future<void> worker() async {
-      while (!control.isStopped && fatalError == null) {
+      while (!control.isAborted && fatalError == null) {
         if (cursor >= pending.length) return;
         final WebChunkMeta chunk = pending[cursor++];
         activeWorkers++;
@@ -1044,7 +1242,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
             chunk: chunk,
             control: control,
           );
-          if (!control.isStopped && fatalError == null) {
+          if (!control.isAborted && fatalError == null) {
             chunk.completed = true;
             bytesReceived += chunk.length;
             completedCount++;
@@ -1056,7 +1254,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
           }
         } catch (err) {
           fatalError ??= err;
-          control.abortAll();
+          control.markFailed();
           return;
         } finally {
           activeWorkers = math.max(0, activeWorkers - 1);
@@ -1071,7 +1269,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     }
 
     if (control.isStopped) {
-      throw StateError(control.paused ? 'PAUSED' : 'CANCELED');
+      throw StateError(control.canceled ? 'CANCELED' : 'PAUSED');
     }
     if (fatalError != null) {
       throw fatalError!;
@@ -1128,8 +1326,23 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   }) async {
     int attempt = 0;
     while (true) {
-      if (control.isStopped) return;
-      await _connectionSemaphore.acquire();
+      if (control.isAborted) return;
+      final bool acquired = await _connectionSemaphore.acquire(control);
+      if (!acquired || control.isAborted) {
+        if (acquired) {
+          _connectionSemaphore.release();
+        }
+        return;
+      }
+
+      bool permitHeld = true;
+      void releasePermit() {
+        if (permitHeld) {
+          permitHeld = false;
+          _connectionSemaphore.release();
+        }
+      }
+
       final web.AbortController abort = web.AbortController();
       control.controllers.add(abort);
       try {
@@ -1154,6 +1367,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
               ),
             )
             .toDart;
+        if (control.isAborted) return;
         final int status = response.status;
 
         if (status == 200 || status == 412 || status == 416) {
@@ -1164,17 +1378,35 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
               WebHttpUtils.parseContentRange(
                 response.headers.get('content-range'),
               );
-          if (parsed != null && parsed.total != meta.totalBytes) {
-            throw const WebRemoteMutationException('Total byte length changed');
+          if (parsed == null ||
+              parsed.start != chunk.start ||
+              parsed.end >= parsed.total ||
+              parsed.total != meta.totalBytes) {
+            throw const WebRemoteMutationException(
+              'Content-Range mismatch or total byte length changed',
+            );
           }
           final String? respETag = response.headers.get('etag');
-          if (WebHttpUtils.isStrongETag(meta.eTag) &&
-              WebHttpUtils.isStrongETag(respETag) &&
+          if (meta.eTag != null &&
+              meta.eTag!.isNotEmpty &&
+              respETag != null &&
+              respETag.isNotEmpty &&
               respETag != meta.eTag) {
-            throw const WebRemoteMutationException('Strong ETag changed');
+            throw const WebRemoteMutationException('ETag changed');
+          }
+          final String? respLastModified = response.headers.get(
+            'last-modified',
+          );
+          if (meta.lastModified != null &&
+              meta.lastModified!.isNotEmpty &&
+              respLastModified != null &&
+              respLastModified.isNotEmpty &&
+              respLastModified != meta.lastModified) {
+            throw const WebRemoteMutationException('Last-Modified changed');
           }
           final Uint8List bytes =
               (await response.arrayBuffer().toDart).toDart.asUint8List();
+          if (control.isAborted) return;
           if (bytes.length != chunk.length) {
             throw PlatformException(
               code: 'CHUNK_INCOMPLETE',
@@ -1193,9 +1425,8 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
             _config.chunkRetryDelayMs * (1 << attempt),
           );
           attempt++;
-          if (control.controllers.remove(abort)) {
-            _connectionSemaphore.release();
-          }
+          control.controllers.remove(abort);
+          releasePermit();
           await WebHttpUtils.sleepInterruptible(delay, control);
           continue;
         }
@@ -1209,43 +1440,39 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       } on WebRemoteMutationException {
         rethrow;
       } on PlatformException catch (pe) {
-        // Never retry non-recoverable HTTP 4xx errors (e.g. 401/403/404).
         if (pe.code == 'HTTP_ERROR') {
           rethrow;
         }
-        if (control.isStopped) rethrow;
+        if (control.isAborted) rethrow;
         if (attempt < _config.maxChunkRetries) {
           final int delay = math.min(
             10000,
             _config.chunkRetryDelayMs * (1 << attempt),
           );
           attempt++;
-          if (control.controllers.remove(abort)) {
-            _connectionSemaphore.release();
-          }
+          control.controllers.remove(abort);
+          releasePermit();
           await WebHttpUtils.sleepInterruptible(delay, control);
           continue;
         }
         rethrow;
       } catch (_) {
-        if (control.isStopped) rethrow;
+        if (control.isAborted) rethrow;
         if (attempt < _config.maxChunkRetries) {
           final int delay = math.min(
             10000,
             _config.chunkRetryDelayMs * (1 << attempt),
           );
           attempt++;
-          if (control.controllers.remove(abort)) {
-            _connectionSemaphore.release();
-          }
+          control.controllers.remove(abort);
+          releasePermit();
           await WebHttpUtils.sleepInterruptible(delay, control);
           continue;
         }
         rethrow;
       } finally {
-        if (control.controllers.remove(abort)) {
-          _connectionSemaphore.release();
-        }
+        control.controllers.remove(abort);
+        releasePermit();
       }
     }
   }
@@ -1270,7 +1497,22 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     required WebDownloadControl control,
     required int startTime,
   }) async {
-    await _connectionSemaphore.acquire();
+    final bool acquired = await _connectionSemaphore.acquire(control);
+    if (!acquired || control.isAborted) {
+      if (acquired) {
+        _connectionSemaphore.release();
+      }
+      throw StateError(control.canceled ? 'CANCELED' : 'PAUSED');
+    }
+
+    bool permitHeld = true;
+    void releasePermit() {
+      if (permitHeld) {
+        permitHeld = false;
+        _connectionSemaphore.release();
+      }
+    }
+
     final web.AbortController abort = web.AbortController();
     control.controllers.add(abort);
     try {
@@ -1298,6 +1540,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
             ),
           )
           .toDart;
+      if (control.isAborted) {
+        throw StateError(control.canceled ? 'CANCELED' : 'PAUSED');
+      }
       final int status = response.status;
 
       if (status == 304 && existing != null) {
@@ -1320,6 +1565,9 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
 
       final Uint8List bytes =
           (await response.arrayBuffer().toDart).toDart.asUint8List();
+      if (control.isAborted) {
+        throw StateError(control.canceled ? 'CANCELED' : 'PAUSED');
+      }
       _progressController.add(
         CacheProgressEvent(
           key: key,
@@ -1351,9 +1599,8 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
         threadsUsed: 1,
       );
     } finally {
-      if (control.controllers.remove(abort)) {
-        _connectionSemaphore.release();
-      }
+      control.controllers.remove(abort);
+      releasePermit();
     }
   }
 
@@ -1379,10 +1626,18 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   }) {
     final int now = DateTime.now().millisecondsSinceEpoch;
     final int ttlSec = request.ttlSeconds ?? _config.defaultTtlSeconds;
+    final Uint8List? cachedBytes = _memoryBlobs[key];
+    final String livePath = cachedBytes != null
+        ? _ensureBlobUrl(
+            key,
+            cachedBytes,
+            existing.mimeType ?? 'application/octet-stream',
+          )
+        : (_blobUrls[key] ?? _logicalFilePath(key));
     final CacheEntry refreshed = CacheEntry(
       key: existing.key,
       url: existing.url,
-      filePath: _blobUrls[key] ?? existing.filePath,
+      filePath: livePath,
       sizeBytes: existing.sizeBytes,
       createdAtMs: existing.createdAtMs,
       lastAccessedAtMs: now,
@@ -1477,9 +1732,10 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     if (request.ttlSeconds == null &&
         _config.respectHttpCacheHeaders &&
         cacheControl != null) {
-      final RegExpMatch? match = RegExp(r'max-age=(\d+)').firstMatch(
-        cacheControl,
-      );
+      final RegExpMatch? match = RegExp(
+        r'(?:^|[,\s])max-age\s*=\s*(\d+)',
+        caseSensitive: false,
+      ).firstMatch(cacheControl);
       if (match != null) {
         final int? parsed = int.tryParse(match.group(1)!);
         if (parsed != null && parsed >= 0) {
@@ -1493,8 +1749,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     final CacheEntry entry = CacheEntry(
       key: key,
       url: request.url,
-      filePath:
-          _blobUrls[key] ?? 'web-cache://${_config.cacheSubdirectory}/$key',
+      filePath: _blobUrls[key] ?? _logicalFilePath(key),
       sizeBytes: bytes.length,
       createdAtMs: now,
       lastAccessedAtMs: now,
@@ -1605,7 +1860,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     final String key = _resolveKey(keyOrUrl);
     final WebDownloadControl? control =
         _activeControls[key] ?? _activeControls[keyOrUrl];
-    if (control == null) {
+    if (control == null || control.canceled) {
       return false;
     }
     control.paused = true;
@@ -1634,6 +1889,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
         _activeControls[key] ?? _activeControls[keyOrUrl];
     if (control != null) {
       control.canceled = true;
+      control.paused = false;
       control.deletePartialOnCancel = deletePartial;
       control.abortAll();
       return true;
@@ -1677,14 +1933,18 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
         )
         .toList();
     for (final String key in removable) {
-      await _deletePartialData(key);
+      if (!_activeControls.containsKey(key) &&
+          !_inFlightRequests.containsKey(key)) {
+        await _deletePartialData(key);
+      }
     }
     return removable.length;
   }
 
-  /// 离线查询缓存条目元数据而不触发网络请求。
+  /// 离线查询缓存条目元数据而不触发网络请求，并按需刷新会话级 `blob:` URL。
   ///
-  /// Queries cached entry metadata offline without issuing network requests.
+  /// Queries cached entry metadata offline without issuing network requests,
+  /// verifying backing bytes and ensuring a live session `blob:` URL.
   ///
   /// 参数 / Parameters:
   /// - [keyOrUrl]: 缓存键或原始 URL / Cache key or original URL.
@@ -1708,11 +1968,29 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       _missCount++;
       return null;
     }
+    final Uint8List? bytes = await _readBrowserCacheBytes(
+      key,
+      mimeType: entry.mimeType,
+    );
+    if (bytes == null) {
+      if (identical(_index[key], entry)) {
+        _index.remove(key);
+        _totalCachedBytes = math.max(0, _totalCachedBytes - entry.sizeBytes);
+        _schedulePersistIndex();
+      }
+      _missCount++;
+      return null;
+    }
     final int now = DateTime.now().millisecondsSinceEpoch;
+    final String livePath = _ensureBlobUrl(
+      key,
+      bytes,
+      entry.mimeType ?? 'application/octet-stream',
+    );
     final CacheEntry updated = CacheEntry(
       key: entry.key,
       url: entry.url,
-      filePath: _blobUrls[key] ?? entry.filePath,
+      filePath: livePath,
       sizeBytes: entry.sizeBytes,
       createdAtMs: entry.createdAtMs,
       lastAccessedAtMs: now,
@@ -1752,7 +2030,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       ignoreExpired: ignoreExpired,
     );
     if (entry == null) return null;
-    return _readBrowserCacheBytes(entry.key);
+    return _readBrowserCacheBytes(entry.key, mimeType: entry.mimeType);
   }
 
   /// 检查指定键或 URL 是否存在于缓存中。
@@ -1812,8 +2090,7 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     final CacheEntry entry = CacheEntry(
       key: key,
       url: url ?? 'local://$key',
-      filePath:
-          _blobUrls[key] ?? 'web-cache://${_config.cacheSubdirectory}/$key',
+      filePath: _blobUrls[key] ?? _logicalFilePath(key),
       sizeBytes: bytes.length,
       createdAtMs: now,
       lastAccessedAtMs: now,
@@ -1839,9 +2116,10 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     return entry;
   }
 
-  /// 从指定 Web URI 读取字节并写入受管缓存。
+  /// 从指定 Web URI 读取字节并写入受管缓存（校验 HTTP 2xx 状态码）。
   ///
-  /// Fetches bytes from [sourceFilePath] and stores them into the managed cache.
+  /// Fetches bytes from [sourceFilePath], verifies an HTTP 2xx status, and stores
+  /// them into the managed cache.
   ///
   /// 参数 / Parameters:
   /// - [key]: 唯一缓存键 / Unique cache key.
@@ -1868,6 +2146,14 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   }) async {
     final web.Response response =
         await web.window.fetch(sourceFilePath.toJS).toDart;
+    final int status = response.status;
+    if (status < 200 || status >= 300) {
+      throw PlatformException(
+        code: 'HTTP_ERROR',
+        message: 'Failed to fetch $sourceFilePath: HTTP $status',
+        details: status,
+      );
+    }
     final JSArrayBuffer buffer = await response.arrayBuffer().toDart;
     final Uint8List bytes = buffer.toDart.asUint8List();
     return putBytes(
@@ -1934,16 +2220,15 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     final String key = _resolveKey(keyOrUrl);
     final CacheEntry? removed = _index.remove(key);
     if (removed == null) return false;
-    _totalCachedBytes -= removed.sizeBytes;
-    if (_totalCachedBytes < 0) _totalCachedBytes = 0;
+    _totalCachedBytes = math.max(0, _totalCachedBytes - removed.sizeBytes);
     await _deleteBrowserCacheEntry(key);
     _schedulePersistIndex();
     return true;
   }
 
-  /// 按分组标签批量删除缓存条目。
+  /// 按分组标签批量删除缓存条目（先同步移除索引避免异步重入误删新写入条目）。
   ///
-  /// Removes all cached entries matching [tag].
+  /// Removes all cached entries matching [tag] with async-reentrancy protection.
   ///
   /// 参数 / Parameters:
   /// - [tag]: 分组标签 / Category tag to purge.
@@ -1953,22 +2238,24 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   @override
   Future<int> removeByTag(String tag) async {
     _ensureInitialized();
-    final List<String> keysToRemove = _index.values
-        .where((e) => e.tag == tag)
-        .map((e) => e.key)
-        .toList();
-    for (final String key in keysToRemove) {
-      final CacheEntry? removed = _index.remove(key);
-      if (removed != null) {
-        _totalCachedBytes -= removed.sizeBytes;
+    final List<String> removedKeys = <String>[];
+    for (final CacheEntry entry in List<CacheEntry>.from(_index.values)) {
+      if (entry.tag == tag && identical(_index[entry.key], entry)) {
+        _index.remove(entry.key);
+        _totalCachedBytes -= entry.sizeBytes;
+        removedKeys.add(entry.key);
       }
-      await _deleteBrowserCacheEntry(key);
     }
     if (_totalCachedBytes < 0) _totalCachedBytes = 0;
-    if (keysToRemove.isNotEmpty) {
+    if (removedKeys.isNotEmpty) {
       _schedulePersistIndex();
     }
-    return keysToRemove.length;
+    for (final String key in removedKeys) {
+      if (!_index.containsKey(key)) {
+        await _deleteBrowserCacheEntry(key);
+      }
+    }
+    return removedKeys.length;
   }
 
   /// 清理所有已过期的非置顶缓存条目与过期断点。
@@ -1981,23 +2268,27 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   Future<int> removeExpired() async {
     _ensureInitialized();
     await _purgeExpiredPartials();
-    final List<String> expiredKeys = _index.values
-        .where((e) => !e.pinned && e.isExpired)
-        .map((e) => e.key)
-        .toList();
-    for (final String key in expiredKeys) {
-      final CacheEntry? removed = _index.remove(key);
-      if (removed != null) {
-        _totalCachedBytes -= removed.sizeBytes;
+    final List<String> removedKeys = <String>[];
+    for (final CacheEntry entry in List<CacheEntry>.from(_index.values)) {
+      if (!entry.pinned &&
+          entry.isExpired &&
+          identical(_index[entry.key], entry)) {
+        _index.remove(entry.key);
+        _totalCachedBytes -= entry.sizeBytes;
+        removedKeys.add(entry.key);
       }
-      await _deleteBrowserCacheEntry(key);
     }
     if (_totalCachedBytes < 0) _totalCachedBytes = 0;
-    if (expiredKeys.isNotEmpty) {
-      _evictionCount += expiredKeys.length;
+    if (removedKeys.isNotEmpty) {
+      _evictionCount += removedKeys.length;
       _schedulePersistIndex();
     }
-    return expiredKeys.length;
+    for (final String key in removedKeys) {
+      if (!_index.containsKey(key)) {
+        await _deleteBrowserCacheEntry(key);
+      }
+    }
+    return removedKeys.length;
   }
 
   /// 将缓存裁剪至不超过 [maxBytes] 字节。
@@ -2066,23 +2357,30 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       }
     });
 
+    final List<String> evictedKeys = <String>[];
     for (final CacheEntry candidate in candidates) {
       if (_totalCachedBytes <= maxAllowedBytes &&
           _index.length <= maxAllowedEntries) {
         break;
       }
-      final CacheEntry? removed = _index.remove(candidate.key);
-      if (removed != null) {
-        _totalCachedBytes -= removed.sizeBytes;
+      if (!identical(_index[candidate.key], candidate)) {
+        continue;
       }
-      await _deleteBrowserCacheEntry(candidate.key);
+      _index.remove(candidate.key);
+      _totalCachedBytes -= candidate.sizeBytes;
+      evictedKeys.add(candidate.key);
       evicted++;
       _evictionCount++;
     }
 
     if (_totalCachedBytes < 0) _totalCachedBytes = 0;
-    if (evicted > 0) {
+    if (evictedKeys.isNotEmpty) {
       _schedulePersistIndex();
+    }
+    for (final String key in evictedKeys) {
+      if (!_index.containsKey(key)) {
+        await _deleteBrowserCacheEntry(key);
+      }
     }
     return evicted;
   }
@@ -2099,20 +2397,23 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
   @override
   Future<int> clearAll({bool includePinned = true}) async {
     _ensureInitialized();
-    final List<String> keysToRemove = _index.values
-        .where((e) => includePinned || !e.pinned)
-        .map((e) => e.key)
-        .toList();
-    for (final String key in keysToRemove) {
-      final CacheEntry? removed = _index.remove(key);
-      if (removed != null) {
-        _totalCachedBytes -= removed.sizeBytes;
+    final List<String> removedKeys = <String>[];
+    for (final CacheEntry entry in List<CacheEntry>.from(_index.values)) {
+      if ((includePinned || !entry.pinned) &&
+          identical(_index[entry.key], entry)) {
+        _index.remove(entry.key);
+        _totalCachedBytes -= entry.sizeBytes;
+        removedKeys.add(entry.key);
       }
-      await _deleteBrowserCacheEntry(key);
     }
     if (_totalCachedBytes < 0) _totalCachedBytes = 0;
     _schedulePersistIndex(immediate: true);
-    return keysToRemove.length;
+    for (final String key in removedKeys) {
+      if (!_index.containsKey(key)) {
+        await _deleteBrowserCacheEntry(key);
+      }
+    }
+    return removedKeys.length;
   }
 
   /// 列出符合筛选条件的缓存条目，按最近访问时间倒序排列。

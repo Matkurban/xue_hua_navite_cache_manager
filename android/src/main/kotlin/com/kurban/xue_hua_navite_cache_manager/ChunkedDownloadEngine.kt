@@ -2,6 +2,7 @@ package com.kurban.xue_hua_navite_cache_manager
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URI
@@ -10,9 +11,9 @@ import java.nio.channels.FileChannel
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
@@ -52,56 +53,70 @@ internal fun interface ProgressEmitter {
  *
  * 支持请求合并（Request Coalescing）、`ConnectionPermitLimiter` 可中断全局连接限流、
  * `FileChannel.write(ByteBuffer, offset)` 零拷贝并发随机写盘、Chunk 0 中途断流自动重试、
- * `If-Range` 远端变更检测自动重启以及无锁毫秒级暂停/取消。
+ * `If-Range` 远端变更检测自动重启、安全跨协议重定向以及无锁毫秒级暂停/取消。
  *
  * Supports request coalescing, interruptible global connection limiting via [ConnectionPermitLimiter],
  * zero-copy positional writes via `FileChannel`, automatic Chunk 0 mid-stream retry,
- * `If-Range` remote mutation recovery, and lock-free millisecond-level pause/cancel.
+ * `If-Range` remote mutation recovery, safe cross-scheme redirects, and lock-free pause/cancel.
  */
 internal class ChunkedDownloadEngine(
     private val config: CacheConfig,
     private val storage: CacheStorageIndex,
     private val progressEmitter: ProgressEmitter,
 ) {
+    private val poolLock = Any()
+
     /** 文件级下载调度线程池（受 `maxConcurrentDownloads` 限制）/ File-level download scheduler pool. */
-    private val downloadExecutor = ThreadPoolExecutor(
-        4,
-        4,
-        30L,
-        TimeUnit.SECONDS,
-        LinkedBlockingQueue<Runnable>(),
-        ThreadFactory { r -> Thread(r, "xuehua-cache-dl").apply { isDaemon = true } },
-    )
+    @Volatile
+    private var downloadExecutor: ThreadPoolExecutor = newDownloadExecutor(config.maxConcurrentDownloads)
 
     /** 独立分片工作线程池，避免与父任务共用 `downloadExecutor` 导致饥饿死锁 / Dedicated chunk worker pool. */
-    private val chunkExecutor: ExecutorService = Executors.newCachedThreadPool { r ->
-        Thread(r, "xuehua-cache-chunk").apply { isDaemon = true }
-    }
+    @Volatile
+    private var chunkExecutor: ExecutorService = newChunkExecutor()
 
     /** 支持平滑调优与暂停/取消唤醒的全局连接许可控制器 / Global interruptible connection permit limiter. */
     internal val connectionLimiter = ConnectionPermitLimiter(config.maxTotalDownloadConnections)
 
-    private val activeControls = ConcurrentHashMap<String, DownloadControl>()
     private val inFlightDownloads = ConcurrentHashMap<String, InFlightDownload>()
 
-    /** 判断指定缓存键当前是否处于活跃下载状态 / Returns whether [key] currently has an active download. */
+    /**
+     * 确保下载与分片工作线程池处于运行状态（支持引擎分离后重新绑定）。
+     *
+     * Ensures download and chunk worker pools are active (supporting FlutterEngine re-attachment).
+     */
+    fun ensureStarted() {
+        synchronized(poolLock) {
+            if (downloadExecutor.isShutdown) {
+                downloadExecutor = newDownloadExecutor(config.maxConcurrentDownloads)
+            }
+            if (chunkExecutor.isShutdown) {
+                chunkExecutor = newChunkExecutor()
+            }
+        }
+    }
+
+    /** 判断指定缓存键或磁盘文件名主干当前是否处于活跃下载状态 / Returns whether [key] or stem is active. */
     fun isKeyActive(key: String): Boolean {
-        return activeControls.containsKey(key) || inFlightDownloads.containsKey(key)
+        if (inFlightDownloads.containsKey(key)) return true
+        return inFlightDownloads.keys.any { CacheCryptoUtils.safeFileStem(it) == key }
     }
 
     /**
-     * 动态调整文件级下载线程池大小。
+     * 动态调整文件级下载线程池大小（加锁同步防止并发 resize 触发异常）。
      *
-     * Dynamically resizes the file-level download thread pool.
+     * Dynamically resizes the file-level download thread pool under [poolLock].
      */
     fun resizeDownloadPool(newConcurrency: Int) {
         val size = newConcurrency.coerceAtLeast(1)
-        if (size > downloadExecutor.maximumPoolSize) {
-            downloadExecutor.maximumPoolSize = size
-            downloadExecutor.corePoolSize = size
-        } else {
-            downloadExecutor.corePoolSize = size
-            downloadExecutor.maximumPoolSize = size
+        synchronized(poolLock) {
+            if (downloadExecutor.isShutdown) return
+            if (size > downloadExecutor.maximumPoolSize) {
+                downloadExecutor.maximumPoolSize = size
+                downloadExecutor.corePoolSize = size
+            } else {
+                downloadExecutor.corePoolSize = size
+                downloadExecutor.maximumPoolSize = size
+            }
         }
     }
 
@@ -124,34 +139,46 @@ internal class ChunkedDownloadEngine(
      * @return 若找到活跃任务则返回 `true` / `true` if an active download was found.
      */
     fun cancelDownload(keyOrUrl: String, deletePartial: Boolean): Boolean {
-        val direct = activeControls[keyOrUrl]
+        val direct = inFlightDownloads[keyOrUrl]?.control
         if (direct != null) {
             direct.deletePartialOnCancel.set(deletePartial)
             direct.canceled.set(true)
+            direct.paused.set(false)
             direct.disconnectAll()
             connectionLimiter.notifyWaiters()
             return true
         }
         val shaKey = CacheCryptoUtils.computeSha256String(keyOrUrl.toByteArray(Charsets.UTF_8))
-        val bySha = activeControls[shaKey]
+        val bySha = inFlightDownloads[shaKey]?.control
         if (bySha != null) {
             bySha.deletePartialOnCancel.set(deletePartial)
             bySha.canceled.set(true)
+            bySha.paused.set(false)
             bySha.disconnectAll()
             connectionLimiter.notifyWaiters()
             return true
         }
         if (deletePartial && storage.getCacheRootPathOrEmpty().isNotEmpty()) {
-            chunkExecutor.execute {
-                storage.deletePartialFiles(keyOrUrl)
-                storage.deletePartialFiles(shaKey)
+            val executor = chunkExecutor
+            if (!executor.isShutdown) {
+                try {
+                    executor.execute {
+                        if (!isKeyActive(keyOrUrl)) {
+                            storage.deletePartialFiles(keyOrUrl)
+                        }
+                        if (!isKeyActive(shaKey)) {
+                            storage.deletePartialFiles(shaKey)
+                        }
+                    }
+                } catch (_: RejectedExecutionException) {
+                }
             }
         }
         return false
     }
 
     /**
-     * 同步触发暂停指定下载任务并立即断开活跃连接、唤醒等待许可的线程。
+     * 同步触发暂停指定下载任务并立即断开活跃连接、唤醒等待许可的线程（已取消任务将被忽略）。
      *
      * Synchronously pauses an active download, disconnects active sockets, and wakes waiting permit acquirers.
      *
@@ -159,16 +186,18 @@ internal class ChunkedDownloadEngine(
      * @return 若找到活跃任务则返回 `true` / `true` if an active download was found.
      */
     fun pauseDownload(keyOrUrl: String): Boolean {
-        val direct = activeControls[keyOrUrl]
+        val direct = inFlightDownloads[keyOrUrl]?.control
         if (direct != null) {
+            if (direct.canceled.get()) return false
             direct.paused.set(true)
             direct.disconnectAll()
             connectionLimiter.notifyWaiters()
             return true
         }
         val shaKey = CacheCryptoUtils.computeSha256String(keyOrUrl.toByteArray(Charsets.UTF_8))
-        val bySha = activeControls[shaKey]
+        val bySha = inFlightDownloads[shaKey]?.control
         if (bySha != null) {
+            if (bySha.canceled.get()) return false
             bySha.paused.set(true)
             bySha.disconnectAll()
             connectionLimiter.notifyWaiters()
@@ -178,9 +207,10 @@ internal class ChunkedDownloadEngine(
     }
 
     /**
-     * 提交合并下载请求：相同缓存键的并发请求共享同一底层下载任务。
+     * 提交合并下载请求：相同缓存键的并发请求共享同一底层下载任务；若已有任务正在停止则等待其结束后重启。
      *
-     * Submits a coalesced download request so concurrent callers for the same key share one transfer.
+     * Submits a coalesced download request so concurrent callers for the same key share one transfer,
+     * while awaiting completion of any stopping task before launching a fresh download.
      */
     fun downloadCoalesced(request: WireCacheRequest): CompletableFuture<WireCacheFetchResult> {
         val url = request.url.trim()
@@ -216,18 +246,57 @@ internal class ChunkedDownloadEngine(
         val created = InFlightDownload(CompletableFuture())
         val existing = inFlightDownloads.putIfAbsent(key, created)
         if (existing != null) {
-            return existing.future
+            if (!existing.control.isStopped()) {
+                return existing.future
+            }
+            return existing.future.handle { _, _ -> Unit }.thenCompose {
+                downloadCoalesced(request)
+            }
         }
-        activeControls[key] = created.control
+        ensureStarted()
         try {
             downloadExecutor.execute {
                 var value: WireCacheFetchResult? = null
                 var error: Throwable? = null
                 try {
                     if (created.control.canceled.get()) {
+                        if (created.control.deletePartialOnCancel.get()) {
+                            storage.deletePartialFiles(key)
+                        }
+                        progressEmitter.emit(
+                            key = key,
+                            url = url,
+                            state = WireCacheTransferState.CANCELED,
+                            bytesReceived = 0L,
+                            totalBytes = -1L,
+                            filePath = null,
+                            errorMessage = null,
+                            speedBytesPerSecond = 0L,
+                            activeThreads = 0L,
+                            completedChunks = 0L,
+                            totalChunks = 0L,
+                            isChunked = false,
+                            isResumed = false,
+                        )
                         throw FlutterError("CANCELED", "Download canceled for $key", null)
                     }
                     if (created.control.paused.get()) {
+                        val meta = storage.readPartialMeta(storage.getPartialMetaFile(key))
+                        progressEmitter.emit(
+                            key = key,
+                            url = url,
+                            state = WireCacheTransferState.PAUSED,
+                            bytesReceived = meta?.downloadedBytes() ?: 0L,
+                            totalBytes = meta?.totalBytes ?: -1L,
+                            filePath = null,
+                            errorMessage = null,
+                            speedBytesPerSecond = 0L,
+                            activeThreads = 0L,
+                            completedChunks = (meta?.completedChunks() ?: 0).toLong(),
+                            totalChunks = (meta?.chunks?.size ?: 0).toLong(),
+                            isChunked = (meta?.chunks?.size ?: 0) > 1,
+                            isResumed = false,
+                        )
                         throw FlutterError("PAUSED", "Download paused for $key", null)
                     }
                     value = executeDownloadRequest(request, created.control)
@@ -235,7 +304,6 @@ internal class ChunkedDownloadEngine(
                     error = t
                 } finally {
                     inFlightDownloads.remove(key, created)
-                    activeControls.remove(key, created.control)
                 }
                 if (error != null) {
                     created.future.completeExceptionally(error)
@@ -249,7 +317,6 @@ internal class ChunkedDownloadEngine(
             }
         } catch (e: RejectedExecutionException) {
             inFlightDownloads.remove(key, created)
-            activeControls.remove(key, created.control)
             created.future.completeExceptionally(e)
         }
         return created.future
@@ -257,45 +324,136 @@ internal class ChunkedDownloadEngine(
 
     /** 关闭所有下载与分片工作线程池 / Shuts down download and chunk worker thread pools. */
     fun shutdown() {
-        for (control in activeControls.values) {
-            control.canceled.set(true)
-            control.disconnectAll()
+        for (flight in inFlightDownloads.values) {
+            flight.control.canceled.set(true)
+            flight.control.paused.set(false)
+            flight.control.disconnectAll()
         }
         connectionLimiter.notifyWaiters()
-        downloadExecutor.shutdownNow()
-        chunkExecutor.shutdownNow()
+        synchronized(poolLock) {
+            downloadExecutor.shutdownNow()
+            chunkExecutor.shutdownNow()
+        }
     }
 
-    private fun openConfiguredConnection(
-        url: String,
+    private fun openConfiguredConnectionWithRedirects(
+        initialUrl: String,
         requestHeaders: Map<String, String>,
-        extraHeaders: Map<String, String> = emptyMap(),
+        extraHeaders: Map<String, String>,
+        control: DownloadControl,
     ): HttpURLConnection {
-        val conn = (URI.create(url).toURL().openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = config.connectTimeoutMs
-            readTimeout = config.readTimeoutMs
-            instanceFollowRedirects = true
+        var currentUrl = initialUrl
+        var stripAuth = false
+        val originUri = try {
+            URI.create(initialUrl)
+        } catch (_: Exception) {
+            null
         }
-        val merged = LinkedHashMap<String, String>()
-        for ((k, v) in config.defaultHeaders) merged[k] = v
-        for ((k, v) in requestHeaders) merged[k] = v
-        for ((k, v) in extraHeaders) {
-            val exists = merged.keys.any { it.equals(k, ignoreCase = true) }
-            if (!exists || k.equals("Range", ignoreCase = true) || k.equals("If-Range", ignoreCase = true)) {
-                merged[k] = v
+
+        for (hop in 0..MAX_REDIRECT_HOPS) {
+            if (control.isStopped()) {
+                throw FlutterError(if (control.canceled.get()) "CANCELED" else "PAUSED", "Stopped", null)
+            }
+            val currentUri = URI.create(currentUrl)
+            val conn = (currentUri.toURL().openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = config.connectTimeoutMs
+                readTimeout = config.readTimeoutMs
+                instanceFollowRedirects = false
+            }
+
+            val merged = LinkedHashMap<String, String>()
+            fun putCaseInsensitive(k: String, v: String, force: Boolean) {
+                val existingKey = merged.keys.firstOrNull { it.equals(k, ignoreCase = true) }
+                if (existingKey != null) {
+                    if (force) {
+                        merged.remove(existingKey)
+                        merged[k] = v
+                    }
+                } else {
+                    merged[k] = v
+                }
+            }
+
+            for ((k, v) in config.defaultHeaders) {
+                putCaseInsensitive(k, v, force = true)
+            }
+            for ((k, v) in requestHeaders) {
+                putCaseInsensitive(k, v, force = true)
+            }
+            for ((k, v) in extraHeaders) {
+                val isForced = k.equals("Range", ignoreCase = true) ||
+                    k.equals("If-Range", ignoreCase = true) ||
+                    k.equals("Accept-Encoding", ignoreCase = true)
+                putCaseInsensitive(k, v, force = isForced)
+            }
+            if (stripAuth) {
+                val authKeys = merged.keys.filter {
+                    it.equals("Authorization", ignoreCase = true) || it.equals("Cookie", ignoreCase = true)
+                }
+                for (ak in authKeys) merged.remove(ak)
+            }
+            for ((k, v) in merged) {
+                conn.setRequestProperty(k, v)
+            }
+
+            control.registerConnection(conn)
+            try {
+                conn.connect()
+                val status = conn.responseCode
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    val location = conn.getHeaderField("Location")
+                    if (location.isNullOrBlank()) {
+                        return conn
+                    }
+                    if (hop >= MAX_REDIRECT_HOPS) {
+                        control.unregisterConnection(conn)
+                        conn.disconnect()
+                        throw FlutterError("HTTP_ERROR", "Too many redirects for $initialUrl", status.toLong())
+                    }
+                    val nextUri = currentUri.resolve(location.trim())
+                    val nextScheme = nextUri.scheme?.lowercase()
+                    if (nextScheme != "http" && nextScheme != "https") {
+                        control.unregisterConnection(conn)
+                        conn.disconnect()
+                        throw FlutterError("HTTP_ERROR", "Unsupported redirect scheme: $nextScheme", status.toLong())
+                    }
+                    if (
+                        originUri != null &&
+                        (
+                            !originUri.scheme.equals(nextUri.scheme, ignoreCase = true) ||
+                                !originUri.host.equals(nextUri.host, ignoreCase = true) ||
+                                originUri.port != nextUri.port
+                            )
+                    ) {
+                        stripAuth = true
+                    }
+                    control.unregisterConnection(conn)
+                    conn.disconnect()
+                    currentUrl = nextUri.toString()
+                    continue
+                }
+                return conn
+            } catch (t: Throwable) {
+                control.unregisterConnection(conn)
+                try {
+                    conn.disconnect()
+                } catch (_: Throwable) {
+                }
+                throw t
             }
         }
-        for ((k, v) in merged) {
-            conn.setRequestProperty(k, v)
-        }
-        return conn
+        throw FlutterError("HTTP_ERROR", "Too many redirects for $initialUrl", null)
     }
 
-    private fun sleepInterruptible(delayMs: Long, control: DownloadControl) {
+    private fun sleepInterruptible(
+        delayMs: Long,
+        control: DownloadControl,
+        shouldStop: () -> Boolean = { control.isStopped() },
+    ) {
         if (delayMs <= 0L) return
         var remaining = delayMs
-        while (remaining > 0L && !control.isStopped()) {
+        while (remaining > 0L && !control.isStopped() && !shouldStop()) {
             val slice = remaining.coerceAtMost(50L)
             try {
                 Thread.sleep(slice)
@@ -406,28 +564,9 @@ internal class ChunkedDownloadEngine(
                 }
             }
         } catch (t: Throwable) {
-            val isPaused = control.paused.get() || (t is FlutterError && t.code == "PAUSED")
             val isCanceled = control.canceled.get() || (t is FlutterError && t.code == "CANCELED")
+            val isPaused = !isCanceled && (control.paused.get() || (t is FlutterError && t.code == "PAUSED"))
 
-            if (isPaused) {
-                val meta = storage.readPartialMeta(storage.getPartialMetaFile(key))
-                progressEmitter.emit(
-                    key = key,
-                    url = url,
-                    state = WireCacheTransferState.PAUSED,
-                    bytesReceived = meta?.downloadedBytes() ?: 0L,
-                    totalBytes = meta?.totalBytes ?: -1L,
-                    filePath = null,
-                    errorMessage = null,
-                    speedBytesPerSecond = 0L,
-                    activeThreads = 0L,
-                    completedChunks = (meta?.completedChunks() ?: 0).toLong(),
-                    totalChunks = (meta?.chunks?.size ?: 0).toLong(),
-                    isChunked = (meta?.chunks?.size ?: 0) > 1,
-                    isResumed = false,
-                )
-                throw FlutterError("PAUSED", "Download paused for $key", null)
-            }
             if (isCanceled) {
                 if (control.deletePartialOnCancel.get()) {
                     storage.deletePartialFiles(key)
@@ -449,12 +588,53 @@ internal class ChunkedDownloadEngine(
                 )
                 throw FlutterError("CANCELED", "Download canceled for $key", null)
             }
+            if (isPaused) {
+                val meta = storage.readPartialMeta(storage.getPartialMetaFile(key))
+                progressEmitter.emit(
+                    key = key,
+                    url = url,
+                    state = WireCacheTransferState.PAUSED,
+                    bytesReceived = meta?.downloadedBytes() ?: 0L,
+                    totalBytes = meta?.totalBytes ?: -1L,
+                    filePath = null,
+                    errorMessage = null,
+                    speedBytesPerSecond = 0L,
+                    activeThreads = 0L,
+                    completedChunks = (meta?.completedChunks() ?: 0).toLong(),
+                    totalChunks = (meta?.chunks?.size ?: 0).toLong(),
+                    isChunked = (meta?.chunks?.size ?: 0) > 1,
+                    isResumed = false,
+                )
+                throw FlutterError("PAUSED", "Download paused for $key", null)
+            }
             if (!effectiveEnableResumable) {
                 storage.deletePartialFiles(key)
             }
-            if (fallbackToCacheOnError && existingRecord != null && File(existingRecord.filePath).exists()) {
+            val isChecksumMismatch = t is FlutterError && t.code == "CHECKSUM_MISMATCH"
+            if (
+                !isChecksumMismatch &&
+                fallbackToCacheOnError &&
+                existingRecord != null &&
+                File(existingRecord.filePath).exists()
+            ) {
+                val fallbackWire = existingRecord.toWire()
+                progressEmitter.emit(
+                    key = key,
+                    url = url,
+                    state = WireCacheTransferState.CACHE_HIT,
+                    bytesReceived = fallbackWire.sizeBytes,
+                    totalBytes = fallbackWire.sizeBytes,
+                    filePath = fallbackWire.filePath,
+                    errorMessage = null,
+                    speedBytesPerSecond = 0L,
+                    activeThreads = 0L,
+                    completedChunks = 1L,
+                    totalChunks = 1L,
+                    isChunked = false,
+                    isResumed = false,
+                )
                 return WireCacheFetchResult(
-                    entry = existingRecord.toWire(),
+                    entry = fallbackWire,
                     source = WireCacheResultSource.STALE_CACHE_FALLBACK,
                     httpStatusCode = null,
                     elapsedMs = System.currentTimeMillis() - startMs,
@@ -499,8 +679,6 @@ internal class ChunkedDownloadEngine(
         threads: Int,
         chunkSize: Long,
     ): WireCacheFetchResult {
-        // 1. Prioritize valid, non-expired disk checkpoint matching request.url (even when forceRefresh == true,
-        //    because If-Range verifies remote file integrity while forceRefresh only bypasses committed cache).
         if (enableChunked && enableResumable) {
             val partialFile = storage.getPartialFile(key)
             val metaFile = storage.getPartialMetaFile(key)
@@ -533,7 +711,6 @@ internal class ChunkedDownloadEngine(
             }
         }
 
-        // 2. If chunked download disabled, run plain single-stream GET
         if (!enableChunked) {
             return executeSingleStreamDownload(
                 key = key,
@@ -548,7 +725,6 @@ internal class ChunkedDownloadEngine(
             )
         }
 
-        // 3. Zero-extra-RTT First-Chunk Range Probe (GET with Range: bytes=0-(threshold-1))
         val extraHeaders = LinkedHashMap<String, String>()
         extraHeaders["Range"] = "bytes=0-${config.minChunkedDownloadBytes - 1L}"
         extraHeaders["Accept-Encoding"] = "identity"
@@ -560,28 +736,35 @@ internal class ChunkedDownloadEngine(
         }
 
         if (!connectionLimiter.acquire(control)) {
-            throw FlutterError(if (control.paused.get()) "PAUSED" else "CANCELED", "Stopped", null)
+            throw FlutterError(if (control.canceled.get()) "CANCELED" else "PAUSED", "Stopped", null)
         }
         var permitReleased = false
-        val conn = openConfiguredConnection(url, request.headers, extraHeaders)
-        control.registerConnection(conn)
-
+        var conn: HttpURLConnection? = null
         try {
-            if (control.isStopped()) {
-                throw FlutterError(if (control.paused.get()) "PAUSED" else "CANCELED", "Stopped", null)
-            }
-            conn.connect()
-            val statusCode = conn.responseCode
+            conn = openConfiguredConnectionWithRedirects(url, request.headers, extraHeaders, control)
+            val activeConn = conn
+            val statusCode = activeConn.responseCode
 
             if (statusCode == HttpURLConnection.HTTP_NOT_MODIFIED && existing != null) {
-                return handle304Revalidated(key, url, request, existing, conn, startMs, ttlOverride)
+                val revalidated = handle304Revalidated(key, url, request, existing, activeConn, startMs, ttlOverride)
+                if (revalidated != null) {
+                    return revalidated
+                }
+                control.unregisterConnection(activeConn)
+                activeConn.disconnect()
+                conn = null
+                connectionLimiter.release()
+                permitReleased = true
+                return executeSingleStreamDownload(
+                    key, url, request, null, control, startMs, ttlOverride, checksumAlgorithm, expectedChecksum,
+                )
             }
 
             if (statusCode == 416) {
-                val cr = conn.getHeaderField("Content-Range")
+                val cr = activeConn.getHeaderField("Content-Range")
                 if (CacheCryptoUtils.isZeroLengthContentRange(cr)) {
-                    val cacheDir = storage.getCacheRootDir()
-                    val tempFile = File(cacheDir, "$key.${System.nanoTime()}.tmp")
+                    val stem = CacheCryptoUtils.safeFileStem(key)
+                    val tempFile = File(storage.getCacheRootDir(), "$stem.${System.nanoTime()}.tmp")
                     tempFile.writeBytes(ByteArray(0))
                     return commitDownloadedFile(
                         key = key,
@@ -589,10 +772,10 @@ internal class ChunkedDownloadEngine(
                         request = request,
                         tempFile = tempFile,
                         statusCode = 200,
-                        contentType = conn.contentType?.substringBefore(';')?.trim(),
-                        eTag = conn.getHeaderField("ETag"),
-                        lastModified = conn.getHeaderField("Last-Modified"),
-                        cacheControl = conn.getHeaderField("Cache-Control"),
+                        contentType = activeConn.contentType?.substringBefore(';')?.trim(),
+                        eTag = activeConn.getHeaderField("ETag"),
+                        lastModified = activeConn.getHeaderField("Last-Modified"),
+                        cacheControl = activeConn.getHeaderField("Cache-Control"),
                         startMs = startMs,
                         ttlOverride = ttlOverride,
                         checksumAlgorithm = checksumAlgorithm,
@@ -603,8 +786,9 @@ internal class ChunkedDownloadEngine(
                         threadsUsed = 1,
                     )
                 }
-                control.unregisterConnection(conn)
-                conn.disconnect()
+                control.unregisterConnection(activeConn)
+                activeConn.disconnect()
+                conn = null
                 connectionLimiter.release()
                 permitReleased = true
                 return executeSingleStreamDownload(
@@ -614,15 +798,21 @@ internal class ChunkedDownloadEngine(
 
             if (statusCode == HttpURLConnection.HTTP_OK) {
                 return streamSingleConnectionToCache(
-                    key, url, request, conn, control, startMs, ttlOverride, checksumAlgorithm, expectedChecksum, 200,
+                    key, url, request, activeConn, control, startMs, ttlOverride, checksumAlgorithm, expectedChecksum, 200,
                 )
             }
 
             if (statusCode == HttpURLConnection.HTTP_PARTIAL) {
-                val rangeInfo = CacheCryptoUtils.parseContentRange(conn.getHeaderField("Content-Range"))
-                if (rangeInfo == null || rangeInfo.start != 0L) {
-                    control.unregisterConnection(conn)
-                    conn.disconnect()
+                val contentEncoding = activeConn.getHeaderField("Content-Encoding")
+                val rangeInfo = CacheCryptoUtils.parseContentRange(activeConn.getHeaderField("Content-Range"))
+                if (
+                    rangeInfo == null ||
+                    rangeInfo.start != 0L ||
+                    (!contentEncoding.isNullOrBlank() && !contentEncoding.equals("identity", ignoreCase = true))
+                ) {
+                    control.unregisterConnection(activeConn)
+                    activeConn.disconnect()
+                    conn = null
                     connectionLimiter.release()
                     permitReleased = true
                     return executeSingleStreamDownload(
@@ -631,12 +821,11 @@ internal class ChunkedDownloadEngine(
                 }
 
                 if (rangeInfo.end + 1L >= rangeInfo.total) {
-                    // Entire file fits within first chunk -> finish in 1 RTT with zero overhead
                     return streamSingleConnectionToCache(
                         key = key,
                         url = url,
                         request = request,
-                        conn = conn,
+                        conn = activeConn,
                         control = control,
                         startMs = startMs,
                         ttlOverride = ttlOverride,
@@ -647,8 +836,6 @@ internal class ChunkedDownloadEngine(
                     )
                 }
 
-                // Multi-threaded chunked mode: preallocate .partial, write initial .partial.meta,
-                // keep streaming Chunk 0 from `conn` while waking worker threads for remaining chunks!
                 val partialFile = storage.getPartialFile(key)
                 RandomAccessFile(partialFile, "rw").use { raf ->
                     raf.setLength(rangeInfo.total)
@@ -659,25 +846,26 @@ internal class ChunkedDownloadEngine(
                     key = key,
                     url = url,
                     totalBytes = rangeInfo.total,
-                    contentType = conn.contentType?.substringBefore(';')?.trim(),
-                    eTag = conn.getHeaderField("ETag"),
-                    lastModified = conn.getHeaderField("Last-Modified"),
-                    cacheControl = conn.getHeaderField("Cache-Control"),
+                    contentType = activeConn.contentType?.substringBefore(';')?.trim(),
+                    eTag = activeConn.getHeaderField("ETag"),
+                    lastModified = activeConn.getHeaderField("Last-Modified"),
+                    cacheControl = activeConn.getHeaderField("Cache-Control"),
                     updatedAtMs = now,
                     expiresAtMs = now + config.incompleteDownloadTtlSeconds * 1000L,
                     chunks = chunks,
                 )
                 storage.writePartialMetaAtomic(meta)
 
-                // Hand off `conn` (and its acquired connection permit) to executeChunkedDownload
+                // Hand off `activeConn` and its connection permit to executeChunkedDownload
                 permitReleased = true
+                conn = null
                 return executeChunkedDownload(
                     key = key,
                     url = url,
                     request = request,
                     meta = meta,
                     partialFile = partialFile,
-                    firstChunkConn = conn,
+                    firstChunkConn = activeConn,
                     control = control,
                     startMs = startMs,
                     ttlOverride = ttlOverride,
@@ -691,10 +879,12 @@ internal class ChunkedDownloadEngine(
             throw FlutterError("HTTP_ERROR", "HTTP $statusCode for $url", statusCode.toLong())
         } finally {
             if (!permitReleased) {
-                control.unregisterConnection(conn)
-                try {
-                    conn.disconnect()
-                } catch (_: Throwable) {
+                conn?.let {
+                    control.unregisterConnection(it)
+                    try {
+                        it.disconnect()
+                    } catch (_: Throwable) {
+                    }
                 }
                 connectionLimiter.release()
             }
@@ -716,6 +906,19 @@ internal class ChunkedDownloadEngine(
         threads: Int,
         isResumed: Boolean,
     ): WireCacheFetchResult {
+        var firstConnHandled = firstChunkConn == null
+        fun cleanupFirstConnIfNeeded() {
+            if (!firstConnHandled && firstChunkConn != null) {
+                firstConnHandled = true
+                control.unregisterConnection(firstChunkConn)
+                try {
+                    firstChunkConn.disconnect()
+                } catch (_: Throwable) {
+                }
+                connectionLimiter.release()
+            }
+        }
+
         val totalChunks = meta.chunks.size
         val bytesReceived = AtomicLong(meta.downloadedBytes())
         val completedChunks = AtomicInteger(meta.completedChunks())
@@ -772,36 +975,109 @@ internal class ChunkedDownloadEngine(
             if (!c.isComplete()) queue.add(c)
         }
 
-        val raf = RandomAccessFile(partialFile, "rw")
-        val channel = raf.channel
         try {
-            val extraWorkerCount = if (firstChunkConn != null) {
-                (threads - 1).coerceAtMost(queue.size).coerceAtLeast(0)
-            } else {
-                threads.coerceAtMost(queue.size).coerceAtLeast(0)
-            }
-            val latch = CountDownLatch(extraWorkerCount)
+            val raf = RandomAccessFile(partialFile, "rw")
+            val channel = raf.channel
+            val workerFutures = mutableListOf<Future<*>>()
+            try {
+                val extraWorkerCount = if (firstChunkConn != null) {
+                    (threads - 1).coerceAtMost(queue.size).coerceAtLeast(0)
+                } else {
+                    threads.coerceAtMost(queue.size).coerceAtLeast(0)
+                }
 
-            fun runWorkerLoop() {
-                while (!control.isStopped() && fatalError.get() == null) {
-                    val chunk = queue.poll() ?: break
+                fun runWorkerLoop() {
+                    while (!control.isStopped() && fatalError.get() == null) {
+                        val chunk = queue.poll() ?: break
+                        val nowActive = activeWorkers.incrementAndGet()
+                        updatePeak(nowActive)
+                        try {
+                            downloadChunkWithRetry(
+                                url = url,
+                                request = request,
+                                meta = meta,
+                                chunk = chunk,
+                                channel = channel,
+                                control = control,
+                                shouldStop = { control.isStopped() || fatalError.get() != null },
+                                onBytesWritten = { delta ->
+                                    bytesReceived.addAndGet(delta)
+                                    emitChunkProgress(false)
+                                },
+                                onCheckpoint = { force -> persistMetaThrottled(force) },
+                            )
+                            if (chunk.isComplete()) {
+                                completedChunks.incrementAndGet()
+                                persistMetaThrottled(force = true)
+                                emitChunkProgress(false)
+                            }
+                        } catch (err: Throwable) {
+                            fatalError.compareAndSet(null, err)
+                            control.disconnectAll()
+                            connectionLimiter.notifyWaiters()
+                            return
+                        } finally {
+                            activeWorkers.decrementAndGet()
+                        }
+                    }
+                }
+
+                for (i in 0 until extraWorkerCount) {
+                    try {
+                        workerFutures.add(chunkExecutor.submit { runWorkerLoop() })
+                    } catch (e: RejectedExecutionException) {
+                        fatalError.compareAndSet(null, e)
+                        control.disconnectAll()
+                        connectionLimiter.notifyWaiters()
+                        break
+                    }
+                }
+
+                if (firstChunkConn != null) {
+                    val chunk0 = meta.chunks[0]
                     val nowActive = activeWorkers.incrementAndGet()
                     updatePeak(nowActive)
+                    var probeErr: Throwable? = null
                     try {
-                        downloadChunkWithRetry(
-                            url = url,
-                            request = request,
-                            meta = meta,
-                            chunk = chunk,
+                        streamConnectionIntoChunk(
+                            conn = firstChunkConn,
+                            chunk = chunk0,
                             channel = channel,
                             control = control,
+                            shouldStop = { control.isStopped() || fatalError.get() != null },
                             onBytesWritten = { delta ->
                                 bytesReceived.addAndGet(delta)
                                 emitChunkProgress(false)
                             },
                             onCheckpoint = { force -> persistMetaThrottled(force) },
                         )
-                        if (chunk.isComplete()) {
+                    } catch (err: Throwable) {
+                        probeErr = err
+                    } finally {
+                        cleanupFirstConnIfNeeded()
+                    }
+
+                    try {
+                        if (!chunk0.isComplete() && !control.isStopped() && fatalError.get() == null) {
+                            if (probeErr is RemoteMutationException || probeErr is FlutterError) {
+                                throw probeErr
+                            }
+                            downloadChunkWithRetry(
+                                url = url,
+                                request = request,
+                                meta = meta,
+                                chunk = chunk0,
+                                channel = channel,
+                                control = control,
+                                shouldStop = { control.isStopped() || fatalError.get() != null },
+                                onBytesWritten = { delta ->
+                                    bytesReceived.addAndGet(delta)
+                                    emitChunkProgress(false)
+                                },
+                                onCheckpoint = { force -> persistMetaThrottled(force) },
+                            )
+                        }
+                        if (chunk0.isComplete()) {
                             completedChunks.incrementAndGet()
                             persistMetaThrottled(force = true)
                             emitChunkProgress(false)
@@ -810,107 +1086,38 @@ internal class ChunkedDownloadEngine(
                         fatalError.compareAndSet(null, err)
                         control.disconnectAll()
                         connectionLimiter.notifyWaiters()
-                        return
                     } finally {
                         activeWorkers.decrementAndGet()
                     }
-                }
-            }
 
-            // Spawn sibling chunk workers immediately
-            for (i in 0 until extraWorkerCount) {
-                chunkExecutor.execute {
-                    try {
+                    if (!control.isStopped() && fatalError.get() == null) {
                         runWorkerLoop()
-                    } finally {
-                        latch.countDown()
                     }
                 }
-            }
-
-            // Current thread streams Chunk 0 directly from the already-open probe connection,
-            // falling back to downloadChunkWithRetry if the probe stream drops mid-chunk.
-            if (firstChunkConn != null) {
-                val chunk0 = meta.chunks[0]
-                val nowActive = activeWorkers.incrementAndGet()
-                updatePeak(nowActive)
-                var probeErr: Throwable? = null
-                try {
-                    streamConnectionIntoChunk(
-                        conn = firstChunkConn,
-                        chunk = chunk0,
-                        channel = channel,
-                        control = control,
-                        onBytesWritten = { delta ->
-                            bytesReceived.addAndGet(delta)
-                            emitChunkProgress(false)
-                        },
-                        onCheckpoint = { force -> persistMetaThrottled(force) },
-                    )
-                } catch (err: Throwable) {
-                    probeErr = err
-                } finally {
-                    control.unregisterConnection(firstChunkConn)
+            } finally {
+                cleanupFirstConnIfNeeded()
+                for (f in workerFutures) {
                     try {
-                        firstChunkConn.disconnect()
+                        f.get()
                     } catch (_: Throwable) {
                     }
-                    connectionLimiter.release()
                 }
-
                 try {
-                    if (!chunk0.isComplete() && !control.isStopped() && fatalError.get() == null) {
-                        if (probeErr is RemoteMutationException || probeErr is FlutterError) {
-                            throw probeErr
-                        }
-                        downloadChunkWithRetry(
-                            url = url,
-                            request = request,
-                            meta = meta,
-                            chunk = chunk0,
-                            channel = channel,
-                            control = control,
-                            onBytesWritten = { delta ->
-                                bytesReceived.addAndGet(delta)
-                                emitChunkProgress(false)
-                            },
-                            onCheckpoint = { force -> persistMetaThrottled(force) },
-                        )
-                    }
-                    if (chunk0.isComplete()) {
-                        completedChunks.incrementAndGet()
-                        persistMetaThrottled(force = true)
-                        emitChunkProgress(false)
-                    }
-                } catch (err: Throwable) {
-                    fatalError.compareAndSet(null, err)
-                    control.disconnectAll()
-                    connectionLimiter.notifyWaiters()
-                } finally {
-                    activeWorkers.decrementAndGet()
+                    channel.force(false)
+                } catch (_: Throwable) {
                 }
-
-                // After Chunk 0 completes, join work-stealing for remaining chunks
-                if (!control.isStopped() && fatalError.get() == null) {
-                    runWorkerLoop()
+                try {
+                    raf.close()
+                } catch (_: Throwable) {
                 }
+                persistMetaThrottled(force = true)
             }
-
-            latch.await()
         } finally {
-            try {
-                channel.force(false)
-            } catch (_: Throwable) {
-            }
-            try {
-                raf.close()
-            } catch (_: Throwable) {
-            }
-            persistMetaThrottled(force = true)
+            cleanupFirstConnIfNeeded()
         }
 
         if (control.isStopped()) {
-            throw FlutterError(if (control.paused.get()) "PAUSED" else "CANCELED", "Stopped", null)
+            throw FlutterError(if (control.canceled.get()) "CANCELED" else "PAUSED", "Stopped", null)
         }
         val err = fatalError.get()
         if (err != null) {
@@ -939,8 +1146,7 @@ internal class ChunkedDownloadEngine(
             chunkCount = totalChunks,
             threadsUsed = peakWorkers.get().coerceAtLeast(1),
         )
-        storage.getPartialMetaFile(key).delete()
-        File(storage.getCacheRootDir(), "$key.partial.meta.tmp").delete()
+        storage.deletePartialFiles(key)
         return result
     }
 
@@ -951,54 +1157,63 @@ internal class ChunkedDownloadEngine(
         chunk: ChunkMeta,
         channel: FileChannel,
         control: DownloadControl,
+        shouldStop: () -> Boolean,
         onBytesWritten: (Long) -> Unit,
         onCheckpoint: (Boolean) -> Unit,
     ) {
         var attempt = 0
         while (!chunk.isComplete()) {
-            if (control.isStopped()) return
-            if (!connectionLimiter.acquire(control)) return
-            val rangeStart = chunk.start + chunk.downloaded
-            val extraHeaders = LinkedHashMap<String, String>()
-            extraHeaders["Range"] = "bytes=$rangeStart-${chunk.end}"
-            extraHeaders["Accept-Encoding"] = "identity"
-            val metaETag = meta.eTag
-            val metaLastModified = meta.lastModified
-            if (CacheCryptoUtils.isStrongETag(metaETag) && metaETag != null) {
-                extraHeaders["If-Range"] = metaETag
-            } else if (!metaLastModified.isNullOrBlank()) {
-                extraHeaders["If-Range"] = metaLastModified
-            }
-
-            val conn = openConfiguredConnection(url, request.headers, extraHeaders)
-            control.registerConnection(conn)
+            if (control.isStopped() || shouldStop()) return
+            if (!connectionLimiter.acquire(control, shouldStop)) return
             var permitReleased = false
+            var conn: HttpURLConnection? = null
             try {
-                conn.connect()
-                val status = conn.responseCode
+                val rangeStart = chunk.start + chunk.downloaded
+                val extraHeaders = LinkedHashMap<String, String>()
+                extraHeaders["Range"] = "bytes=$rangeStart-${chunk.end}"
+                extraHeaders["Accept-Encoding"] = "identity"
+                val metaETag = meta.eTag
+                val metaLastModified = meta.lastModified
+                if (CacheCryptoUtils.isStrongETag(metaETag) && metaETag != null) {
+                    extraHeaders["If-Range"] = metaETag
+                } else if (!metaLastModified.isNullOrBlank()) {
+                    extraHeaders["If-Range"] = metaLastModified
+                }
+
+                conn = openConfiguredConnectionWithRedirects(url, request.headers, extraHeaders, control)
+                val activeConn = conn
+                val status = activeConn.responseCode
                 if (status == HttpURLConnection.HTTP_OK || status == 412 || status == 416) {
                     throw RemoteMutationException("Chunk ${chunk.index} received HTTP $status")
                 }
                 if (status == HttpURLConnection.HTTP_PARTIAL) {
-                    val cr = CacheCryptoUtils.parseContentRange(conn.getHeaderField("Content-Range"))
-                    if (cr != null && cr.total != meta.totalBytes) {
+                    val contentEncoding = activeConn.getHeaderField("Content-Encoding")
+                    if (!contentEncoding.isNullOrBlank() && !contentEncoding.equals("identity", ignoreCase = true)) {
+                        throw RemoteMutationException("Unexpected Content-Encoding on 206: $contentEncoding")
+                    }
+                    val cr = CacheCryptoUtils.parseContentRange(activeConn.getHeaderField("Content-Range"))
+                    if (cr == null || cr.start != rangeStart || cr.end < rangeStart || cr.total != meta.totalBytes) {
                         throw RemoteMutationException(
-                            "Remote totalBytes changed from ${meta.totalBytes} to ${cr.total}",
+                            "Content-Range mismatch for chunk ${chunk.index}: expected start=$rangeStart total=${meta.totalBytes}",
                         )
                     }
-                    val respETag = conn.getHeaderField("ETag")
-                    if (
-                        CacheCryptoUtils.isStrongETag(metaETag) &&
-                        CacheCryptoUtils.isStrongETag(respETag) &&
-                        respETag != metaETag
-                    ) {
-                        throw RemoteMutationException("Remote strong ETag changed")
+                    val respETag = activeConn.getHeaderField("ETag")
+                    if (!metaETag.isNullOrBlank() && !respETag.isNullOrBlank() && respETag != metaETag) {
+                        throw RemoteMutationException("Remote ETag changed")
                     }
-                    streamConnectionIntoChunk(conn, chunk, channel, control, onBytesWritten, onCheckpoint)
+                    val respLastModified = activeConn.getHeaderField("Last-Modified")
+                    if (
+                        !metaLastModified.isNullOrBlank() &&
+                        !respLastModified.isNullOrBlank() &&
+                        respLastModified != metaLastModified
+                    ) {
+                        throw RemoteMutationException("Remote Last-Modified changed")
+                    }
+                    streamConnectionIntoChunk(activeConn, chunk, channel, control, shouldStop, onBytesWritten, onCheckpoint)
                     if (chunk.isComplete()) {
                         return
                     }
-                    if (control.isStopped()) return
+                    if (control.isStopped() || shouldStop()) return
                     throw IllegalStateException("Chunk ${chunk.index} ended prematurely")
                 }
 
@@ -1006,41 +1221,47 @@ internal class ChunkedDownloadEngine(
                     val delay =
                         (config.chunkRetryDelayMs * (1L shl attempt.coerceAtMost(10))).coerceAtMost(10000L)
                     attempt++
-                    control.unregisterConnection(conn)
-                    conn.disconnect()
+                    control.unregisterConnection(activeConn)
+                    activeConn.disconnect()
+                    conn = null
                     connectionLimiter.release()
                     permitReleased = true
-                    sleepInterruptible(delay, control)
+                    sleepInterruptible(delay, control, shouldStop)
                     continue
                 }
                 throw FlutterError("HTTP_ERROR", "Chunk ${chunk.index} failed with HTTP $status", status.toLong())
             } catch (m: RemoteMutationException) {
                 throw m
             } catch (err: Throwable) {
-                if (control.isStopped()) throw err
+                if (control.isStopped() || shouldStop()) throw err
                 if (attempt < config.maxChunkRetries && err !is FlutterError) {
                     val delay =
                         (config.chunkRetryDelayMs * (1L shl attempt.coerceAtMost(10))).coerceAtMost(10000L)
                     attempt++
                     if (!permitReleased) {
-                        control.unregisterConnection(conn)
-                        try {
-                            conn.disconnect()
-                        } catch (_: Throwable) {
+                        conn?.let {
+                            control.unregisterConnection(it)
+                            try {
+                                it.disconnect()
+                            } catch (_: Throwable) {
+                            }
                         }
+                        conn = null
                         connectionLimiter.release()
                         permitReleased = true
                     }
-                    sleepInterruptible(delay, control)
+                    sleepInterruptible(delay, control, shouldStop)
                     continue
                 }
                 throw err
             } finally {
                 if (!permitReleased) {
-                    control.unregisterConnection(conn)
-                    try {
-                        conn.disconnect()
-                    } catch (_: Throwable) {
+                    conn?.let {
+                        control.unregisterConnection(it)
+                        try {
+                            it.disconnect()
+                        } catch (_: Throwable) {
+                        }
                     }
                     connectionLimiter.release()
                 }
@@ -1053,6 +1274,7 @@ internal class ChunkedDownloadEngine(
         chunk: ChunkMeta,
         channel: FileChannel,
         control: DownloadControl,
+        shouldStop: () -> Boolean,
         onBytesWritten: (Long) -> Unit,
         onCheckpoint: (Boolean) -> Unit,
     ) {
@@ -1060,7 +1282,7 @@ internal class ChunkedDownloadEngine(
         var sinceLastMetaFlush = 0L
         conn.inputStream.use { input ->
             while (!chunk.isComplete()) {
-                if (control.isStopped()) return
+                if (control.isStopped() || shouldStop()) return
                 val remaining =
                     (chunk.length - chunk.downloaded).coerceAtMost(buffer.size.toLong()).toInt()
                 if (remaining <= 0) break
@@ -1105,32 +1327,45 @@ internal class ChunkedDownloadEngine(
             if (!existingLastModified.isNullOrBlank()) extraHeaders["If-Modified-Since"] = existingLastModified
         }
         if (!connectionLimiter.acquire(control)) {
-            throw FlutterError(if (control.paused.get()) "PAUSED" else "CANCELED", "Stopped", null)
+            throw FlutterError(if (control.canceled.get()) "CANCELED" else "PAUSED", "Stopped", null)
         }
-        val conn = openConfiguredConnection(url, request.headers, extraHeaders)
-        control.registerConnection(conn)
+        var permitReleased = false
+        var conn: HttpURLConnection? = null
         try {
-            if (control.isStopped()) {
-                throw FlutterError(if (control.paused.get()) "PAUSED" else "CANCELED", "Stopped", null)
-            }
-            conn.connect()
-            val statusCode = conn.responseCode
+            conn = openConfiguredConnectionWithRedirects(url, request.headers, extraHeaders, control)
+            val activeConn = conn
+            val statusCode = activeConn.responseCode
             if (statusCode == HttpURLConnection.HTTP_NOT_MODIFIED && existing != null) {
-                return handle304Revalidated(key, url, request, existing, conn, startMs, ttlOverride)
+                val revalidated = handle304Revalidated(key, url, request, existing, activeConn, startMs, ttlOverride)
+                if (revalidated != null) {
+                    return revalidated
+                }
+                control.unregisterConnection(activeConn)
+                activeConn.disconnect()
+                conn = null
+                connectionLimiter.release()
+                permitReleased = true
+                return executeSingleStreamDownload(
+                    key, url, request, null, control, startMs, ttlOverride, checksumAlgorithm, expectedChecksum,
+                )
             }
             if (statusCode !in 200..299) {
                 throw FlutterError("HTTP_ERROR", "HTTP $statusCode for $url", statusCode.toLong())
             }
             return streamSingleConnectionToCache(
-                key, url, request, conn, control, startMs, ttlOverride, checksumAlgorithm, expectedChecksum, statusCode,
+                key, url, request, activeConn, control, startMs, ttlOverride, checksumAlgorithm, expectedChecksum, statusCode,
             )
         } finally {
-            control.unregisterConnection(conn)
-            try {
-                conn.disconnect()
-            } catch (_: Throwable) {
+            if (!permitReleased) {
+                conn?.let {
+                    control.unregisterConnection(it)
+                    try {
+                        it.disconnect()
+                    } catch (_: Throwable) {
+                    }
+                }
+                connectionLimiter.release()
             }
-            connectionLimiter.release()
         }
     }
 
@@ -1150,7 +1385,8 @@ internal class ChunkedDownloadEngine(
         val totalBytes = expectedTotalOverride ?: conn.contentLengthLong
         val contentType = conn.contentType?.substringBefore(';')?.trim()
         val cacheDir = storage.getCacheRootDir()
-        val workingTempFile = File(cacheDir, "$key.${System.nanoTime()}.tmp")
+        val stem = CacheCryptoUtils.safeFileStem(key)
+        val workingTempFile = File(cacheDir, "$stem.${System.nanoTime()}.tmp")
         val speedTracker = SpeedTracker(0L)
         var bytesReceived = 0L
         var lastProgressEmitMs = 0L
@@ -1163,7 +1399,7 @@ internal class ChunkedDownloadEngine(
                     while (read != -1) {
                         if (control.isStopped()) {
                             throw FlutterError(
-                                if (control.paused.get()) "PAUSED" else "CANCELED",
+                                if (control.canceled.get()) "CANCELED" else "PAUSED",
                                 "Download stopped for $key",
                                 null,
                             )
@@ -1193,6 +1429,9 @@ internal class ChunkedDownloadEngine(
                     }
                     output.flush()
                 }
+            }
+            if (totalBytes >= 0L && bytesReceived != totalBytes) {
+                throw IOException("Truncated response for $url: expected $totalBytes bytes, got $bytesReceived")
             }
             return commitDownloadedFile(
                 key = key,
@@ -1227,7 +1466,7 @@ internal class ChunkedDownloadEngine(
         conn: HttpURLConnection,
         startMs: Long,
         ttlOverride: Long?,
-    ): WireCacheFetchResult {
+    ): WireCacheFetchResult? {
         val now = System.currentTimeMillis()
         val ttlSec = ttlOverride
             ?: CacheCryptoUtils.parseMaxAgeSeconds(conn.getHeaderField("Cache-Control"))
@@ -1241,7 +1480,7 @@ internal class ChunkedDownloadEngine(
             newLastModified = conn.getHeaderField("Last-Modified"),
             tag = request.tag,
             pinned = request.pinned,
-        )
+        ) ?: return null
         progressEmitter.emit(
             key = key,
             url = url,
@@ -1303,10 +1542,8 @@ internal class ChunkedDownloadEngine(
         }
 
         val resolvedExt = CacheCryptoUtils.inferExtension(url, contentType, request.fileExtension)
-        val finalFile = File(storage.getCacheRootDir(), "$key.$resolvedExt")
-        if (finalFile.exists()) {
-            finalFile.delete()
-        }
+        val stem = CacheCryptoUtils.safeFileStem(key)
+        val finalFile = File(storage.getCacheRootDir(), "$stem.$resolvedExt")
         if (!tempFile.renameTo(finalFile)) {
             tempFile.copyTo(finalFile, overwrite = true)
             tempFile.delete()
@@ -1365,6 +1602,26 @@ internal class ChunkedDownloadEngine(
     }
 
     companion object {
+        private const val MAX_REDIRECT_HOPS = 5
+
+        private fun newDownloadExecutor(concurrency: Int): ThreadPoolExecutor {
+            val size = concurrency.coerceAtLeast(1)
+            return ThreadPoolExecutor(
+                size,
+                size,
+                30L,
+                TimeUnit.SECONDS,
+                LinkedBlockingQueue<Runnable>(),
+                ThreadFactory { r -> Thread(r, "xuehua-cache-dl").apply { isDaemon = true } },
+            )
+        }
+
+        private fun newChunkExecutor(): ExecutorService {
+            return Executors.newCachedThreadPool { r ->
+                Thread(r, "xuehua-cache-chunk").apply { isDaemon = true }
+            }
+        }
+
         /**
          * 基于首片结束偏移与文件总字节数，规划包含 Chunk 0 在内的全部分片区间。
          *

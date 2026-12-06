@@ -55,13 +55,19 @@ std::string QueryCustomWinHttpHeader(HINTERNET hRequest,
   return "";
 }
 
+bool IsIdentityContentEncoding(HINTERNET hRequest) {
+  const std::string enc = AsciiLower(
+      TrimAscii(QueryCustomWinHttpHeader(hRequest, L"Content-Encoding")));
+  return enc.empty() || enc == "identity";
+}
+
 int64_t QueryContentLength(HINTERNET hRequest) {
   const std::string raw = TrimAscii(
       WideToUtf8(QueryWinHttpHeader(hRequest, WINHTTP_QUERY_CONTENT_LENGTH)));
   if (raw.empty()) return -1;
   char* end_ptr = nullptr;
   const long long parsed = std::strtoll(raw.c_str(), &end_ptr, 10);
-  if (end_ptr == raw.c_str() || parsed <= 0) return -1;
+  if (end_ptr == raw.c_str() || parsed < 0) return -1;
   return static_cast<int64_t>(parsed);
 }
 
@@ -86,6 +92,42 @@ bool WriteAllAtOffset(HANDLE file_handle,
   }
   return true;
 }
+
+/// 连接许可池 RAII 守卫，确保任意早退或异常路径均归还许可。
+///
+/// RAII guard for `ConnectionPermitLimiter` ensuring permits are never leaked.
+struct ScopedConnectionPermit {
+  ConnectionPermitLimiter* limiter = nullptr;
+  bool held = false;
+
+  ScopedConnectionPermit() = default;
+  explicit ScopedConnectionPermit(ConnectionPermitLimiter* l, bool acquired)
+      : limiter(l), held(acquired) {}
+  ScopedConnectionPermit(const ScopedConnectionPermit&) = delete;
+  ScopedConnectionPermit& operator=(const ScopedConnectionPermit&) = delete;
+
+  void ReleaseNow() {
+    if (held && limiter != nullptr) {
+      held = false;
+      limiter->Release();
+    }
+  }
+
+  ~ScopedConnectionPermit() { ReleaseNow(); }
+};
+
+/// 线程组 RAII 汇合守卫，确保异常路径下所有已启动工作线程都能安全 `join()`。
+///
+/// RAII guard joining all spawned worker threads on scope exit.
+struct WorkerJoinGuard {
+  std::vector<std::thread>& threads;
+  explicit WorkerJoinGuard(std::vector<std::thread>& t) : threads(t) {}
+  ~WorkerJoinGuard() {
+    for (auto& t : threads) {
+      if (t.joinable()) t.join();
+    }
+  }
+};
 
 /// 托管单个 WinHTTP 会话与请求句柄，并绑定至 `DownloadControl` 实现无竞态暂停/取消中断。
 ///
@@ -217,7 +259,7 @@ bool OpenWinHttpGet(
     const std::string lower = AsciiLower(clean);
     if (!clean.empty() &&
         (merged.find(lower) == merged.end() || lower == "range" ||
-         lower == "if-range")) {
+         lower == "if-range" || lower == "accept-encoding")) {
       merged[lower] = std::make_pair(clean, SanitizeHeaderValue(kv.second));
     }
   }
@@ -236,16 +278,23 @@ bool OpenWinHttpGet(
   if (ok) ok = WinHttpReceiveResponse(out_handle->request, nullptr);
   if (!ok) {
     out_handle->Close();
-    *out_error = "WinHttpSendRequest/ReceiveResponse failed";
+    *out_error = (control && control->IsStopped())
+                     ? "Stopped"
+                     : "WinHttpSendRequest/ReceiveResponse failed";
     return false;
   }
 
   DWORD status = 0;
   DWORD sz = sizeof(status);
-  WinHttpQueryHeaders(out_handle->request,
-                      WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                      WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz,
-                      WINHTTP_NO_HEADER_INDEX);
+  if (!WinHttpQueryHeaders(
+          out_handle->request,
+          WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+          WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz,
+          WINHTTP_NO_HEADER_INDEX)) {
+    out_handle->Close();
+    *out_error = "WinHttpQueryHeaders status failed";
+    return false;
+  }
   *out_status_code = status;
   return true;
 }
@@ -408,14 +457,17 @@ void ChunkedDownloadEngine::FinishInFlight(
     const std::shared_ptr<InFlightDownload>& state,
     const DownloadOutcome& outcome) {
   std::vector<std::function<void(const DownloadOutcome&)>> waiters;
+  std::vector<PendingRequest> pending;
   {
     std::lock_guard<std::mutex> lock(flight_mutex_);
     auto it = in_flight_.find(key);
     if (it != in_flight_.end() && it->second == state) {
       waiters.swap(it->second->waiters);
+      pending.swap(it->second->pending_after_stop);
       in_flight_.erase(it);
     } else if (state) {
       waiters.swap(state->waiters);
+      pending.swap(state->pending_after_stop);
     }
     auto ctrl = active_controls_.find(key);
     if (ctrl != active_controls_.end() && state &&
@@ -424,6 +476,22 @@ void ChunkedDownloadEngine::FinishInFlight(
     }
   }
   for (const auto& waiter : waiters) waiter(outcome);
+
+  bool stopping = false;
+  {
+    std::lock_guard<std::mutex> lock(pool_mutex_);
+    stopping = pool_stopping_;
+  }
+  if (stopping) {
+    DownloadOutcome canceled;
+    canceled.error_code = "CANCELED";
+    canceled.error_msg = "Download engine shutting down";
+    for (const auto& p : pending) p.callback(canceled);
+  } else {
+    for (const auto& p : pending) {
+      ScheduleDownload(p.request, p.callback);
+    }
+  }
 }
 
 void ChunkedDownloadEngine::ScheduleDownload(
@@ -469,7 +537,11 @@ void ChunkedDownloadEngine::ScheduleDownload(
     std::lock_guard<std::mutex> lock(flight_mutex_);
     auto existing = in_flight_.find(key);
     if (existing != in_flight_.end()) {
-      existing->second->waiters.push_back(callback);
+      if (existing->second->control && existing->second->control->IsStopped()) {
+        existing->second->pending_after_stop.push_back({request, callback});
+      } else {
+        existing->second->waiters.push_back(callback);
+      }
       return;
     }
     state = std::make_shared<InFlightDownload>();
@@ -540,6 +612,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
                                  : cfg.chunk_size_bytes);
 
   const std::string key = storage_->ResolveKey(url, custom_key);
+  const std::string file_stem = SafeFileStem(key);
   CacheRecord existing_record;
   WireCacheFetchResult fresh_hit(WireCacheResultSource::kCacheHit, 0, false,
                                  false, 1, 1);
@@ -562,6 +635,14 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
     emit_progress_(key, url, WireCacheTransferState::kStarted, 0, -1, "", "", 0,
                    0, 0, 0, false, false);
   }
+
+  auto make_stopped_outcome = [&]() -> DownloadOutcome {
+    DownloadOutcome out;
+    const bool is_canceled = control && control->canceled.load();
+    out.error_code = is_canceled ? "CANCELED" : "PAUSED";
+    out.error_msg = is_canceled ? "Download canceled" : "Download paused";
+    return out;
+  };
 
   auto commit_file = [&](const fs::path& src_file, DWORD http_status,
                          const std::string& content_type,
@@ -592,7 +673,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
     const std::string ext = InferExtension(url, content_type, file_extension);
     const fs::path dest_path =
         fs::path(Utf8ToWide(storage_->GetCacheRootDir(true))) /
-        Utf8ToWide(key + "." + ext);
+        Utf8ToWide(file_stem + "." + ext);
     if (!MoveFileExW(src_file.wstring().c_str(), dest_path.wstring().c_str(),
                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
       std::error_code ec;
@@ -652,7 +733,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
     return out;
   };
 
-  auto handle_304 = [&](HINTERNET hReq) -> DownloadOutcome {
+  auto try_handle_304 = [&](HINTERNET hReq) -> std::optional<DownloadOutcome> {
     const std::string new_etag =
         WideToUtf8(QueryWinHttpHeader(hReq, WINHTTP_QUERY_ETAG));
     const std::string new_last_mod =
@@ -667,18 +748,22 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
         has_ttl ? ttl_override
                 : (header_ttl ? *header_ttl : cfg.default_ttl_seconds);
 
-    WireCacheEntry wire_entry = storage_->UpdateAfter304(
-        key, existing_record, now, ttl_sec, new_etag, new_last_mod, tag, pinned);
+    auto wire_opt = storage_->UpdateAfter304(key, existing_record, now, ttl_sec,
+                                             new_etag, new_last_mod, tag,
+                                             pinned);
+    if (!wire_opt.has_value()) {
+      return std::nullopt;
+    }
     if (emit_progress_) {
       emit_progress_(key, url, WireCacheTransferState::kCacheHit,
-                     wire_entry.size_bytes(), wire_entry.size_bytes(),
-                     wire_entry.file_path(), "", 0, 0, 1, 1, false, false);
+                     wire_opt->size_bytes(), wire_opt->size_bytes(),
+                     wire_opt->file_path(), "", 0, 0, 1, 1, false, false);
     }
     const int64_t status_val = 304;
     DownloadOutcome out;
     out.ok = true;
     out.result = WireCacheFetchResult(
-        &wire_entry, WireCacheResultSource::kRevalidated, &status_val,
+        &(*wire_opt), WireCacheResultSource::kRevalidated, &status_val,
         now - start_ms, false, false, 1, 1);
     return out;
   };
@@ -694,11 +779,11 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
     const std::string cache_control =
         WideToUtf8(QueryWinHttpHeader(hReq, WINHTTP_QUERY_CACHE_CONTROL));
     const int64_t expected_total =
-        expected_override > 0 ? expected_override : QueryContentLength(hReq);
+        expected_override >= 0 ? expected_override : QueryContentLength(hReq);
 
     const fs::path tmp_path =
         fs::path(Utf8ToWide(storage_->GetCacheRootDir(true))) /
-        Utf8ToWide(key + "." + std::to_string(CurrentTimeMs()) + ".tmp");
+        Utf8ToWide(file_stem + "." + UniqueTempSuffix() + ".tmp");
     HANDLE hFile = CreateFileW(tmp_path.wstring().c_str(), GENERIC_WRITE, 0,
                                nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                                nullptr);
@@ -714,6 +799,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
     int64_t last_emit_ms = 0;
     SpeedTracker speed_tracker(0);
     bool read_failed = false;
+    bool disk_write_failed = false;
 
     for (;;) {
       if (control && control->IsStopped()) break;
@@ -734,7 +820,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
       DWORD written = 0;
       if (!WriteFile(hFile, buf.data(), got, &written, nullptr) ||
           written != got) {
-        read_failed = true;
+        disk_write_failed = true;
         break;
       }
       received += got;
@@ -754,10 +840,14 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
     if (control && control->IsStopped()) {
       std::error_code ec;
       fs::remove(tmp_path, ec);
+      return make_stopped_outcome();
+    }
+    if (disk_write_failed) {
+      std::error_code ec;
+      fs::remove(tmp_path, ec);
       DownloadOutcome out;
-      out.error_code = control->paused.load() ? "PAUSED" : "CANCELED";
-      out.error_msg =
-          control->paused.load() ? "Download paused" : "Download canceled";
+      out.error_code = "DISK_WRITE_ERROR";
+      out.error_msg = "Failed writing response body to disk";
       return out;
     }
     if (read_failed) {
@@ -768,13 +858,22 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
       out.error_msg = "Failed reading response body";
       return out;
     }
+    if (expected_total > 0 && received != expected_total) {
+      std::error_code ec;
+      fs::remove(tmp_path, ec);
+      DownloadOutcome out;
+      out.error_code = "NETWORK_ERROR";
+      out.error_msg = "Truncated response body";
+      return out;
+    }
     return commit_file(tmp_path, status, content_type, etag, last_modified,
                        cache_control, false, false, 1, 1);
   };
 
-  auto run_single_get = [&]() -> DownloadOutcome {
+  auto run_single_get = [&](bool allow_conditional) -> DownloadOutcome {
     std::map<std::string, std::string> extra;
-    if (cfg.respect_http_cache_headers && has_existing) {
+    extra["Accept-Encoding"] = "identity";
+    if (allow_conditional && cfg.respect_http_cache_headers && has_existing) {
       if (!existing_record.etag.empty()) {
         extra["If-None-Match"] = existing_record.etag;
       }
@@ -783,15 +882,9 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
       }
     }
     if (!conn_limiter_.Acquire(control)) {
-      DownloadOutcome out;
-      out.error_code = (control && control->paused.load()) ? "PAUSED" : "CANCELED";
-      out.error_msg = "Stopped";
-      return out;
+      return make_stopped_outcome();
     }
-    struct PermitGuard {
-      ConnectionPermitLimiter* l;
-      ~PermitGuard() { l->Release(); }
-    } guard{&conn_limiter_};
+    ScopedConnectionPermit guard(&conn_limiter_, true);
 
     WinHttpRequestHandle http;
     DWORD status = 0;
@@ -799,14 +892,20 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
     if (!OpenWinHttpGet(url, cfg.connect_timeout_ms, cfg.read_timeout_ms,
                         cfg.default_headers, req_headers, extra, control, &http,
                         &status, &err)) {
+      if (control && control->IsStopped()) return make_stopped_outcome();
       DownloadOutcome out;
-      out.error_code = (control && control->IsStopped())
-                           ? (control->paused.load() ? "PAUSED" : "CANCELED")
-                           : "NETWORK_ERROR";
+      out.error_code = "NETWORK_ERROR";
       out.error_msg = err;
       return out;
     }
-    if (status == 304 && has_existing) return handle_304(http.request);
+    if (status == 304 && allow_conditional && has_existing) {
+      if (auto res304 = try_handle_304(http.request)) {
+        return *res304;
+      }
+      http.Close();
+      guard.ReleaseNow();
+      return run_single_get(false);
+    }
     if (status < 200 || status >= 300) {
       DownloadOutcome out;
       out.error_code = "HTTP_ERROR";
@@ -818,6 +917,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
 
   auto run_chunked = [&](PartialDownloadMeta meta, bool is_resumed,
                          WinHttpRequestHandle* probe_http,
+                         ScopedConnectionPermit* probe_permit,
                          bool* out_mutated) -> DownloadOutcome {
     *out_mutated = false;
     const std::string partial_path = storage_->GetPartialFilePath(key);
@@ -842,6 +942,11 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
     int64_t last_emit_ms = 0;
     int64_t last_meta_ms = CurrentTimeMs();
     SpeedTracker speed_tracker(bytes_received.load());
+
+    auto sibling_stopped = [&]() -> bool {
+      return failed.load(std::memory_order_acquire) ||
+             mutated.load(std::memory_order_acquire);
+    };
 
     auto update_peak = [&](int cur) {
       int prev = peak_workers.load();
@@ -902,8 +1007,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
         cur_downloaded = meta.chunks[chunk_idx].downloaded;
       }
       while (cur_downloaded < chunk_len) {
-        if ((control && control->IsStopped()) || failed.load() ||
-            mutated.load()) {
+        if ((control && control->IsStopped()) || sibling_stopped()) {
           break;
         }
         DWORD avail = 0;
@@ -956,11 +1060,11 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
           range_end = meta.chunks[idx].end;
         }
         if (already_done) return;
-        if ((control && control->IsStopped()) || failed.load() ||
-            mutated.load()) {
+        if ((control && control->IsStopped()) || sibling_stopped()) {
           return;
         }
-        if (!conn_limiter_.Acquire(control)) return;
+        if (!conn_limiter_.Acquire(control, sibling_stopped)) return;
+        ScopedConnectionPermit chunk_permit(&conn_limiter_, true);
 
         std::map<std::string, std::string> extra;
         extra["Range"] =
@@ -991,9 +1095,20 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
                 QueryCustomWinHttpHeader(http.request, L"Content-Range"));
             const std::string resp_etag =
                 WideToUtf8(QueryWinHttpHeader(http.request, WINHTTP_QUERY_ETAG));
-            if ((cr.has_value() && cr->total != meta.total_bytes) ||
-                (IsStrongETag(meta.etag) && IsStrongETag(resp_etag) &&
-                 resp_etag != meta.etag)) {
+            const std::string resp_last_mod = WideToUtf8(
+                QueryWinHttpHeader(http.request, WINHTTP_QUERY_LAST_MODIFIED));
+            const bool range_ok = cr.has_value() && cr->start == range_start &&
+                                  cr->end == range_end &&
+                                  cr->total == meta.total_bytes;
+            const bool encoding_ok = IsIdentityContentEncoding(http.request);
+            const bool etag_mismatch = IsStrongETag(meta.etag) &&
+                                       IsStrongETag(resp_etag) &&
+                                       resp_etag != meta.etag;
+            const bool lm_mismatch = !IsStrongETag(meta.etag) &&
+                                     !meta.last_modified.empty() &&
+                                     !resp_last_mod.empty() &&
+                                     resp_last_mod != meta.last_modified;
+            if (!range_ok || !encoding_ok || etag_mismatch || lm_mismatch) {
               local_mutated = true;
             } else {
               chunk_done = stream_into_chunk(http.request, idx);
@@ -1001,11 +1116,12 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
           }
         }
         http.Close();
-        conn_limiter_.Release();
+        chunk_permit.ReleaseNow();
 
         if (local_mutated) {
-          mutated.store(true);
+          mutated.store(true, std::memory_order_release);
           if (control) control->AbortAllHandles();
+          conn_limiter_.NotifyAll();
           return;
         }
         if ((control && control->IsStopped()) || failed.load()) return;
@@ -1021,7 +1137,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
           const int64_t delay = std::min<int64_t>(
               10000, cfg.chunk_retry_delay_ms * (1LL << std::min(attempt, 10)));
           attempt++;
-          SleepInterruptible(delay, control);
+          SleepInterruptible(delay, control, sibling_stopped);
           continue;
         }
         {
@@ -1034,14 +1150,14 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
           }
         }
         if (control) control->AbortAllHandles();
+        conn_limiter_.NotifyAll();
         return;
       }
     };
 
     auto worker_loop = [&]() {
       for (;;) {
-        if ((control && control->IsStopped()) || failed.load() ||
-            mutated.load()) {
+        if ((control && control->IsStopped()) || sibling_stopped()) {
           return;
         }
         size_t idx = 0;
@@ -1066,42 +1182,35 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
             : std::max(0, std::min(eff_threads,
                                    static_cast<int>(pending_indices.size())));
     std::vector<std::thread> workers;
-    workers.reserve(static_cast<size_t>(sibling_count));
-    for (int i = 0; i < sibling_count; ++i) {
-      workers.emplace_back(worker_loop);
-    }
-
-    if (probe_http != nullptr) {
-      const bool ok0 = stream_into_chunk(probe_http->request, 0);
-      probe_http->Close();
-      conn_limiter_.Release();
-      if (ok0) {
-        completed_chunks.fetch_add(1);
-        flush_meta(true);
-        emit_chunk_progress(false);
-      } else if (!(control && control->IsStopped()) && !mutated.load() &&
-                 !failed.load()) {
-        // 首片读流中途失败，自动交由分片重试逻辑从已落盘偏移续传
-        download_chunk_with_retry(0);
+    {
+      WorkerJoinGuard join_guard(workers);
+      workers.reserve(static_cast<size_t>(sibling_count));
+      for (int i = 0; i < sibling_count; ++i) {
+        workers.emplace_back(worker_loop);
       }
-      active_workers.fetch_sub(1);
-      if (!(control && control->IsStopped()) && !mutated.load() &&
-          !failed.load()) {
-        worker_loop();
-      }
-    }
 
-    for (auto& t : workers) {
-      if (t.joinable()) t.join();
+      if (probe_http != nullptr) {
+        const bool ok0 = stream_into_chunk(probe_http->request, 0);
+        probe_http->Close();
+        if (probe_permit != nullptr) probe_permit->ReleaseNow();
+        if (ok0) {
+          completed_chunks.fetch_add(1);
+          flush_meta(true);
+          emit_chunk_progress(false);
+        } else if (!(control && control->IsStopped()) && !sibling_stopped()) {
+          // 首片读流中途失败，自动交由分片重试逻辑从已落盘偏移续传
+          download_chunk_with_retry(0);
+        }
+        active_workers.fetch_sub(1);
+        if (!(control && control->IsStopped()) && !sibling_stopped()) {
+          worker_loop();
+        }
+      }
     }
     flush_meta(true);
 
     if (control && control->IsStopped()) {
-      DownloadOutcome out;
-      out.error_code = control->paused.load() ? "PAUSED" : "CANCELED";
-      out.error_msg =
-          control->paused.load() ? "Download paused" : "Download canceled";
-      return out;
+      return make_stopped_outcome();
     }
     if (mutated.load()) {
       *out_mutated = true;
@@ -1130,11 +1239,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
         meta.last_modified, meta.cache_control, total_chunks > 1, is_resumed,
         total_chunks, std::max(1, peak_workers.load()));
     if (committed.ok) {
-      std::error_code ec;
-      fs::remove(fs::path(Utf8ToWide(storage_->GetPartialMetaFilePath(key))), ec);
-      fs::remove(
-          fs::path(Utf8ToWide(storage_->GetPartialMetaFilePath(key) + ".tmp")),
-          ec);
+      storage_->DeletePartialFiles(key);
     }
     return committed;
   };
@@ -1144,9 +1249,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
 
   for (;;) {
     if (control && control->IsStopped()) {
-      attempt_out.error_code = control->paused.load() ? "PAUSED" : "CANCELED";
-      attempt_out.error_msg =
-          control->paused.load() ? "Download paused" : "Download canceled";
+      attempt_out = make_stopped_outcome();
       break;
     }
 
@@ -1164,7 +1267,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
           (saved->expires_at_ms <= 0 || now <= saved->expires_at_ms) &&
           (ttl_ms < 0 || (now - saved->updated_at_ms) <= ttl_ms)) {
         bool mutated = false;
-        attempt_out = run_chunked(*saved, true, nullptr, &mutated);
+        attempt_out = run_chunked(*saved, true, nullptr, nullptr, &mutated);
         if (mutated) {
           storage_->DeletePartialFiles(key);
           if (!has_restarted_after_mutation) {
@@ -1178,7 +1281,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
 
     // 2. 若未启用分片下载则单流直下
     if (!eff_chunked) {
-      attempt_out = run_single_get();
+      attempt_out = run_single_get(true);
       break;
     }
 
@@ -1197,27 +1300,33 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
     }
 
     if (!conn_limiter_.Acquire(control)) {
-      attempt_out.error_code =
-          (control && control->paused.load()) ? "PAUSED" : "CANCELED";
-      attempt_out.error_msg = "Stopped";
+      attempt_out = make_stopped_outcome();
       break;
     }
+    ScopedConnectionPermit probe_permit(&conn_limiter_, true);
     WinHttpRequestHandle probe_http;
     DWORD probe_status = 0;
     std::string probe_err;
     if (!OpenWinHttpGet(url, cfg.connect_timeout_ms, cfg.read_timeout_ms,
                         cfg.default_headers, req_headers, extra, control,
                         &probe_http, &probe_status, &probe_err)) {
-      conn_limiter_.Release();
-      attempt_out.error_code = "NETWORK_ERROR";
-      attempt_out.error_msg = probe_err;
+      if (control && control->IsStopped()) {
+        attempt_out = make_stopped_outcome();
+      } else {
+        attempt_out.error_code = "NETWORK_ERROR";
+        attempt_out.error_msg = probe_err;
+      }
       break;
     }
 
     if (probe_status == 304 && has_existing) {
-      attempt_out = handle_304(probe_http.request);
+      if (auto res304 = try_handle_304(probe_http.request)) {
+        attempt_out = std::move(*res304);
+        break;
+      }
       probe_http.Close();
-      conn_limiter_.Release();
+      probe_permit.ReleaseNow();
+      attempt_out = run_single_get(false);
       break;
     }
 
@@ -1227,7 +1336,7 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
       if (IsZeroLengthContentRange(cr)) {
         const fs::path empty_tmp =
             fs::path(Utf8ToWide(storage_->GetCacheRootDir(true))) /
-            Utf8ToWide(key + "." + std::to_string(CurrentTimeMs()) + ".tmp");
+            Utf8ToWide(file_stem + "." + UniqueTempSuffix() + ".tmp");
         std::ofstream(empty_tmp, std::ios::binary | std::ios::trunc).close();
         const std::string ct = WideToUtf8(
             QueryWinHttpHeader(probe_http.request, WINHTTP_QUERY_CONTENT_TYPE));
@@ -1238,45 +1347,40 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
         const std::string cc = WideToUtf8(QueryWinHttpHeader(
             probe_http.request, WINHTTP_QUERY_CACHE_CONTROL));
         probe_http.Close();
-        conn_limiter_.Release();
+        probe_permit.ReleaseNow();
         attempt_out =
             commit_file(empty_tmp, 200, ct, et, lm, cc, false, false, 1, 1);
         break;
       }
       probe_http.Close();
-      conn_limiter_.Release();
-      attempt_out = run_single_get();
+      probe_permit.ReleaseNow();
+      attempt_out = run_single_get(true);
       break;
     }
 
     if (probe_status == 200) {
       attempt_out = stream_single_handle(probe_http.request, 200, -1);
-      probe_http.Close();
-      conn_limiter_.Release();
       break;
     }
 
     if (probe_status == 206) {
       const auto cr = ParseContentRange(
           QueryCustomWinHttpHeader(probe_http.request, L"Content-Range"));
-      if (!cr.has_value() || cr->start != 0) {
+      if (!cr.has_value() || cr->start != 0 ||
+          !IsIdentityContentEncoding(probe_http.request)) {
         probe_http.Close();
-        conn_limiter_.Release();
-        attempt_out = run_single_get();
+        probe_permit.ReleaseNow();
+        attempt_out = run_single_get(true);
         break;
       }
       if (cr->end + 1 >= cr->total) {
         attempt_out = stream_single_handle(probe_http.request, 206, cr->total);
-        probe_http.Close();
-        conn_limiter_.Release();
         break;
       }
 
       const std::wstring partial_w =
           Utf8ToWide(storage_->GetPartialFilePath(key));
       if (!PreallocateFile(partial_w, cr->total)) {
-        probe_http.Close();
-        conn_limiter_.Release();
         attempt_out.error_code = "DISK_WRITE_ERROR";
         attempt_out.error_msg = "Failed preallocating partial file";
         break;
@@ -1300,7 +1404,8 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
       storage_->WritePartialMetaAtomic(meta);
 
       bool mutated = false;
-      attempt_out = run_chunked(std::move(meta), false, &probe_http, &mutated);
+      attempt_out = run_chunked(std::move(meta), false, &probe_http,
+                                &probe_permit, &mutated);
       if (mutated) {
         storage_->DeletePartialFiles(key);
         if (!has_restarted_after_mutation) {
@@ -1311,8 +1416,6 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
       break;
     }
 
-    probe_http.Close();
-    conn_limiter_.Release();
     attempt_out.error_code = "HTTP_ERROR";
     attempt_out.error_msg = "HTTP status " + std::to_string(probe_status);
     break;
@@ -1320,10 +1423,24 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
 
   if (attempt_out.ok) return attempt_out;
 
-  const bool is_paused =
-      (control && control->paused.load()) || attempt_out.error_code == "PAUSED";
   const bool is_canceled = (control && control->canceled.load()) ||
                            attempt_out.error_code == "CANCELED";
+  const bool is_paused =
+      !is_canceled && ((control && control->paused.load()) ||
+                       attempt_out.error_code == "PAUSED");
+
+  if (is_canceled) {
+    if (!control || control->delete_partial_on_cancel.load()) {
+      storage_->DeletePartialFiles(key);
+    }
+    if (emit_progress_) {
+      emit_progress_(key, url, WireCacheTransferState::kCanceled, 0, -1, "",
+                     "Download canceled", 0, 0, 0, 0, false, false);
+    }
+    attempt_out.error_code = "CANCELED";
+    attempt_out.error_msg = "Download canceled";
+    return attempt_out;
+  }
 
   if (is_paused) {
     auto meta = storage_->ReadPartialMeta(key);
@@ -1340,23 +1457,16 @@ DownloadOutcome ChunkedDownloadEngine::ExecuteDownload(
     return attempt_out;
   }
 
-  if (is_canceled) {
-    if (!control || control->delete_partial_on_cancel.load()) {
-      storage_->DeletePartialFiles(key);
-    }
-    if (emit_progress_) {
-      emit_progress_(key, url, WireCacheTransferState::kCanceled, 0, -1, "",
-                     "Download canceled", 0, 0, 0, 0, false, false);
-    }
-    attempt_out.error_code = "CANCELED";
-    attempt_out.error_msg = "Download canceled";
-    return attempt_out;
-  }
-
   if (!eff_resumable) storage_->DeletePartialFiles(key);
 
-  if (fallback_on_error && has_existing) {
+  if (fallback_on_error && has_existing &&
+      attempt_out.error_code != "CHECKSUM_MISMATCH") {
     const WireCacheEntry existing_wire = existing_record.ToWireEntry();
+    if (emit_progress_) {
+      emit_progress_(key, url, WireCacheTransferState::kCacheHit,
+                     existing_wire.size_bytes(), existing_wire.size_bytes(),
+                     existing_wire.file_path(), "", 0, 0, 1, 1, false, false);
+    }
     DownloadOutcome fb;
     fb.ok = true;
     fb.result = WireCacheFetchResult(

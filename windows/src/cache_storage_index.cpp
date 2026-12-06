@@ -10,6 +10,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <climits>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -26,6 +27,13 @@ bool EndsWith(const std::string& value, const std::string& suffix) {
   return value.size() > suffix.size() &&
          value.compare(value.size() - suffix.size(), suffix.size(), suffix) ==
              0;
+}
+
+int ClampInt64ToInt(int64_t value, int min_val) {
+  const int64_t clamped = std::min<int64_t>(
+      std::max<int64_t>(static_cast<int64_t>(min_val), value),
+      static_cast<int64_t>(INT_MAX));
+  return static_cast<int>(clamped);
 }
 }  // namespace
 
@@ -64,38 +72,37 @@ void CacheStorageIndex::ApplyConfig(const WireCacheManagerConfig& wire,
     prev_subdir = config_.cache_subdirectory;
     config_.max_disk_cache_bytes =
         std::max<int64_t>(1, wire.max_disk_cache_bytes());
-    config_.max_entries = std::max(1, static_cast<int>(wire.max_entries()));
+    config_.max_entries = ClampInt64ToInt(wire.max_entries(), 1);
     config_.default_ttl_seconds =
         std::max<int64_t>(0, wire.default_ttl_seconds());
     config_.eviction_policy = EvictionPolicyToString(wire.eviction_policy());
     const std::string trimmed_subdir = TrimAscii(wire.cache_subdirectory());
-    next_subdir = trimmed_subdir.empty() ? prev_subdir : trimmed_subdir;
+    next_subdir = trimmed_subdir.empty()
+                      ? prev_subdir
+                      : SanitizeCacheSubdirectory(trimmed_subdir);
     config_.max_concurrent_downloads =
-        std::max(1, static_cast<int>(wire.max_concurrent_downloads()));
-    config_.connect_timeout_ms =
-        std::max(1, static_cast<int>(wire.connect_timeout_ms()));
-    config_.read_timeout_ms =
-        std::max(1, static_cast<int>(wire.read_timeout_ms()));
+        ClampInt64ToInt(wire.max_concurrent_downloads(), 1);
+    config_.connect_timeout_ms = ClampInt64ToInt(wire.connect_timeout_ms(), 1);
+    config_.read_timeout_ms = ClampInt64ToInt(wire.read_timeout_ms(), 1);
     config_.default_headers = std::move(next_headers);
     config_.respect_http_cache_headers = wire.respect_http_cache_headers();
     config_.auto_trim_on_write = wire.auto_trim_on_write();
 
     config_.enable_chunked_download = wire.enable_chunked_download();
     config_.chunk_download_threads =
-        std::max(1, static_cast<int>(wire.chunk_download_threads()));
+        ClampInt64ToInt(wire.chunk_download_threads(), 1);
     config_.min_chunked_download_bytes =
         std::max<int64_t>(1, wire.min_chunked_download_bytes());
     config_.chunk_size_bytes =
         std::max<int64_t>(64LL * 1024LL, wire.chunk_size_bytes());
     config_.enable_resumable_download = wire.enable_resumable_download();
-    config_.max_chunk_retries =
-        std::max(0, static_cast<int>(wire.max_chunk_retries()));
+    config_.max_chunk_retries = ClampInt64ToInt(wire.max_chunk_retries(), 0);
     config_.chunk_retry_delay_ms =
         std::max<int64_t>(0, wire.chunk_retry_delay_ms());
     config_.incomplete_download_ttl_seconds =
         std::max<int64_t>(0, wire.incomplete_download_ttl_seconds());
     config_.max_total_download_connections =
-        std::max(1, static_cast<int>(wire.max_total_download_connections()));
+        ClampInt64ToInt(wire.max_total_download_connections(), 1);
     snap = config_;
   }
 
@@ -109,7 +116,9 @@ void CacheStorageIndex::ApplyConfig(const WireCacheManagerConfig& wire,
   if (prev_subdir != next_subdir) {
     FlushIndexSnapshot(prev_subdir);
     {
-      std::lock_guard<std::mutex> lock(index_mutex_);
+      std::lock_guard<std::mutex> cfg_lock(config_mutex_);
+      std::lock_guard<std::mutex> idx_lock(index_mutex_);
+      config_.cache_subdirectory = next_subdir;
       index_dirty_.store(false, std::memory_order_release);
       index_loaded_ = false;
       entries_.clear();
@@ -117,10 +126,6 @@ void CacheStorageIndex::ApplyConfig(const WireCacheManagerConfig& wire,
       hit_count_ = 0;
       miss_count_ = 0;
       eviction_count_ = 0;
-    }
-    {
-      std::lock_guard<std::mutex> lock(config_mutex_);
-      config_.cache_subdirectory = next_subdir;
     }
   }
 
@@ -137,16 +142,17 @@ void CacheStorageIndex::ApplyConfig(const WireCacheManagerConfig& wire,
 
 std::string CacheStorageIndex::ResolveCacheRootPath(
     const std::string& subdirectory) const {
+  const std::string safe_subdir = SanitizeCacheSubdirectory(subdirectory);
   PWSTR path_tmp = nullptr;
   fs::path base_path;
   if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr,
                                      &path_tmp))) {
     base_path =
-        fs::path(path_tmp) / L"Temp" / fs::path(Utf8ToWide(subdirectory));
+        fs::path(path_tmp) / L"Temp" / fs::path(Utf8ToWide(safe_subdir));
     CoTaskMemFree(path_tmp);
   } else {
     std::error_code ec;
-    base_path = fs::temp_directory_path(ec) / fs::path(Utf8ToWide(subdirectory));
+    base_path = fs::temp_directory_path(ec) / fs::path(Utf8ToWide(safe_subdir));
   }
   return WideToUtf8(base_path.wstring());
 }
@@ -176,21 +182,22 @@ std::string CacheStorageIndex::GetIndexFilePath(
 std::string CacheStorageIndex::GetPartialFilePath(
     const std::string& key) const {
   fs::path p = fs::path(Utf8ToWide(GetCacheRootDir(true))) /
-               Utf8ToWide(key + ".partial");
+               Utf8ToWide(SafeFileStem(key) + ".partial");
   return WideToUtf8(p.wstring());
 }
 
 std::string CacheStorageIndex::GetPartialMetaFilePath(
     const std::string& key) const {
   fs::path p = fs::path(Utf8ToWide(GetCacheRootDir(true))) /
-               Utf8ToWide(key + ".partial.meta");
+               Utf8ToWide(SafeFileStem(key) + ".partial.meta");
   return WideToUtf8(p.wstring());
 }
 
 bool CacheStorageIndex::WritePartialMetaAtomic(
     const PartialDownloadMeta& meta) const {
+  std::lock_guard<std::mutex> io_lock(meta_io_mutex_);
   const std::string meta_path = GetPartialMetaFilePath(meta.key);
-  const std::string tmp_path = meta_path + ".tmp";
+  const std::string tmp_path = meta_path + "." + UniqueTempSuffix() + ".tmp";
   const std::wstring tmp_w = Utf8ToWide(tmp_path);
   bool wrote = false;
   {
@@ -207,6 +214,8 @@ bool CacheStorageIndex::WritePartialMetaAtomic(
         out << c.index << "\t" << c.start << "\t" << c.end << "\t"
             << c.downloaded << "\n";
       }
+      out.flush();
+      out.close();
       wrote = static_cast<bool>(out);
     }
   }
@@ -223,9 +232,8 @@ bool CacheStorageIndex::WritePartialMetaAtomic(
   return true;
 }
 
-std::optional<PartialDownloadMeta> CacheStorageIndex::ReadPartialMeta(
-    const std::string& key) const {
-  const std::string meta_path = GetPartialMetaFilePath(key);
+std::optional<PartialDownloadMeta> CacheStorageIndex::ReadPartialMetaAtPath(
+    const std::string& meta_path) const {
   std::ifstream in(fs::path(Utf8ToWide(meta_path)));
   if (!in.is_open()) return std::nullopt;
   std::string header;
@@ -265,7 +273,14 @@ std::optional<PartialDownloadMeta> CacheStorageIndex::ReadPartialMeta(
   }
 }
 
+std::optional<PartialDownloadMeta> CacheStorageIndex::ReadPartialMeta(
+    const std::string& key) const {
+  std::lock_guard<std::mutex> io_lock(meta_io_mutex_);
+  return ReadPartialMetaAtPath(GetPartialMetaFilePath(key));
+}
+
 void CacheStorageIndex::DeletePartialFiles(const std::string& key) const {
+  std::lock_guard<std::mutex> io_lock(meta_io_mutex_);
   std::error_code ec;
   fs::remove(fs::path(Utf8ToWide(GetPartialFilePath(key))), ec);
   fs::remove(fs::path(Utf8ToWide(GetPartialMetaFilePath(key))), ec);
@@ -286,18 +301,25 @@ int CacheStorageIndex::CleanupExpiredPartialFiles() {
   const fs::path root_p(Utf8ToWide(root));
   if (!fs::exists(root_p, ec)) return 0;
 
-  std::set<std::string> valid_meta_keys;
+  std::set<std::string> valid_meta_stems;
   for (const auto& entry : fs::directory_iterator(root_p, ec)) {
     if (!entry.is_regular_file(ec)) continue;
     const std::string name = WideToUtf8(entry.path().filename().wstring());
     if (!EndsWith(name, ".partial.meta")) continue;
-    const std::string key = name.substr(0, name.size() - 13);
-    if (is_key_active_ && is_key_active_(key)) {
-      valid_meta_keys.insert(key);
+    const std::string stem = name.substr(0, name.size() - 13);
+    std::optional<PartialDownloadMeta> meta;
+    {
+      std::lock_guard<std::mutex> io_lock(meta_io_mutex_);
+      meta = ReadPartialMetaAtPath(WideToUtf8(entry.path().wstring()));
+    }
+    const bool active =
+        (is_key_active_ && is_key_active_(stem)) ||
+        (meta.has_value() && is_key_active_ && is_key_active_(meta->key));
+    if (active) {
+      valid_meta_stems.insert(stem);
       continue;
     }
-    auto meta = ReadPartialMeta(key);
-    const fs::path partial_p(Utf8ToWide(GetPartialFilePath(key)));
+    const fs::path partial_p = root_p / Utf8ToWide(stem + ".partial");
     const bool file_ok =
         meta.has_value() && fs::exists(partial_p, ec) &&
         static_cast<int64_t>(fs::file_size(partial_p, ec)) == meta->total_bytes;
@@ -306,26 +328,30 @@ int CacheStorageIndex::CleanupExpiredPartialFiles() {
         (meta->expires_at_ms > 0 && now > meta->expires_at_ms) ||
         (ttl_ms >= 0 && (now - meta->updated_at_ms) > ttl_ms);
     if (expired) {
-      DeletePartialFiles(key);
+      std::lock_guard<std::mutex> io_lock(meta_io_mutex_);
+      fs::remove(partial_p, ec);
+      fs::remove(entry.path(), ec);
       removed++;
     } else {
-      valid_meta_keys.insert(key);
+      valid_meta_stems.insert(stem);
     }
   }
 
-  // 清理无对应 .meta 的非活跃孤立 .partial 与 .partial.meta.tmp
+  // 清理无对应 .meta 的非活跃孤立 .partial 与 .partial.meta*.tmp
   for (const auto& entry : fs::directory_iterator(root_p, ec)) {
     if (!entry.is_regular_file(ec)) continue;
     const std::string name = WideToUtf8(entry.path().filename().wstring());
     if (EndsWith(name, ".partial")) {
-      const std::string key = name.substr(0, name.size() - 8);
-      if ((!is_key_active_ || !is_key_active_(key)) &&
-          valid_meta_keys.find(key) == valid_meta_keys.end()) {
+      const std::string stem = name.substr(0, name.size() - 8);
+      if ((!is_key_active_ || !is_key_active_(stem)) &&
+          valid_meta_stems.find(stem) == valid_meta_stems.end()) {
         if (fs::remove(entry.path(), ec)) removed++;
       }
-    } else if (EndsWith(name, ".partial.meta.tmp")) {
-      const std::string key = name.substr(0, name.size() - 17);
-      if (!is_key_active_ || !is_key_active_(key)) {
+    } else if (EndsWith(name, ".tmp") &&
+               name.find(".partial.meta") != std::string::npos) {
+      const size_t pos = name.find(".partial.meta");
+      const std::string stem = name.substr(0, pos);
+      if (!is_key_active_ || !is_key_active_(stem)) {
         if (fs::remove(entry.path(), ec)) removed++;
       }
     }
@@ -345,9 +371,13 @@ std::vector<PartialDownloadMeta> CacheStorageIndex::ListIncompleteDownloads() {
       if (!entry.is_regular_file(ec)) continue;
       const std::string name = WideToUtf8(entry.path().filename().wstring());
       if (!EndsWith(name, ".partial.meta")) continue;
-      const std::string key = name.substr(0, name.size() - 13);
-      auto meta = ReadPartialMeta(key);
-      const fs::path partial_p(Utf8ToWide(GetPartialFilePath(key)));
+      const std::string stem = name.substr(0, name.size() - 13);
+      std::optional<PartialDownloadMeta> meta;
+      {
+        std::lock_guard<std::mutex> io_lock(meta_io_mutex_);
+        meta = ReadPartialMetaAtPath(WideToUtf8(entry.path().wstring()));
+      }
+      const fs::path partial_p = root_p / Utf8ToWide(stem + ".partial");
       if (meta.has_value() && fs::exists(partial_p, ec) &&
           static_cast<int64_t>(fs::file_size(partial_p, ec)) ==
               meta->total_bytes) {
@@ -369,29 +399,64 @@ int64_t CacheStorageIndex::ClearIncompleteDownloads() {
   const fs::path root_p(Utf8ToWide(root));
   if (!fs::exists(root_p, ec)) return 0;
 
-  std::set<std::string> keys_to_clean;
+  std::set<std::string> stems_to_clean;
+  std::set<std::string> active_stems;
   for (const auto& entry : fs::directory_iterator(root_p, ec)) {
     if (!entry.is_regular_file(ec)) continue;
     const std::string name = WideToUtf8(entry.path().filename().wstring());
-    std::string key;
-    if (EndsWith(name, ".partial.meta")) {
-      key = name.substr(0, name.size() - 13);
-    } else if (EndsWith(name, ".partial.meta.tmp")) {
-      key = name.substr(0, name.size() - 17);
-    } else if (EndsWith(name, ".partial")) {
-      key = name.substr(0, name.size() - 8);
+    if (!EndsWith(name, ".partial.meta")) continue;
+    const std::string stem = name.substr(0, name.size() - 13);
+    std::optional<PartialDownloadMeta> meta;
+    {
+      std::lock_guard<std::mutex> io_lock(meta_io_mutex_);
+      meta = ReadPartialMetaAtPath(WideToUtf8(entry.path().wstring()));
+    }
+    if ((is_key_active_ && is_key_active_(stem)) ||
+        (meta.has_value() && is_key_active_ && is_key_active_(meta->key))) {
+      active_stems.insert(stem);
+    } else {
+      stems_to_clean.insert(stem);
+    }
+  }
+
+  for (const auto& entry : fs::directory_iterator(root_p, ec)) {
+    if (!entry.is_regular_file(ec)) continue;
+    const std::string name = WideToUtf8(entry.path().filename().wstring());
+    std::string stem;
+    if (EndsWith(name, ".partial")) {
+      stem = name.substr(0, name.size() - 8);
+    } else if (EndsWith(name, ".tmp") &&
+               name.find(".partial.meta") != std::string::npos) {
+      stem = name.substr(0, name.find(".partial.meta"));
     } else {
       continue;
     }
-    if (!is_key_active_ || !is_key_active_(key)) {
-      keys_to_clean.insert(key);
+    if (active_stems.find(stem) == active_stems.end() &&
+        (!is_key_active_ || !is_key_active_(stem))) {
+      stems_to_clean.insert(stem);
     }
   }
 
   int64_t removed = 0;
-  for (const auto& key : keys_to_clean) {
-    DeletePartialFiles(key);
-    removed++;
+  {
+    std::lock_guard<std::mutex> io_lock(meta_io_mutex_);
+    for (const auto& stem : stems_to_clean) {
+      fs::remove(root_p / Utf8ToWide(stem + ".partial"), ec);
+      fs::remove(root_p / Utf8ToWide(stem + ".partial.meta"), ec);
+      fs::remove(root_p / Utf8ToWide(stem + ".partial.meta.tmp"), ec);
+      removed++;
+    }
+    for (const auto& entry : fs::directory_iterator(root_p, ec)) {
+      if (!entry.is_regular_file(ec)) continue;
+      const std::string name = WideToUtf8(entry.path().filename().wstring());
+      if (EndsWith(name, ".tmp") &&
+          name.find(".partial.meta") != std::string::npos) {
+        const std::string stem = name.substr(0, name.find(".partial.meta"));
+        if (stems_to_clean.find(stem) != stems_to_clean.end()) {
+          fs::remove(entry.path(), ec);
+        }
+      }
+    }
   }
   return removed;
 }
@@ -502,6 +567,7 @@ void CacheStorageIndex::IndexFlushLoop() {
 }
 
 void CacheStorageIndex::FlushIndexSnapshot(const std::string& override_subdir) {
+  std::lock_guard<std::mutex> flush_lock(flush_io_mutex_);
   if (!index_dirty_.load(std::memory_order_acquire)) return;
 
   std::string target_subdir = override_subdir;
@@ -537,7 +603,7 @@ void CacheStorageIndex::FlushIndexSnapshot(const std::string& override_subdir) {
   std::error_code ec;
   fs::create_directories(root_path, ec);
 
-  const std::string tmp_path = index_path + ".tmp";
+  const std::string tmp_path = index_path + "." + UniqueTempSuffix() + ".tmp";
   const std::wstring tmp_wide = Utf8ToWide(tmp_path);
   bool wrote = false;
   {
@@ -556,6 +622,8 @@ void CacheStorageIndex::FlushIndexSnapshot(const std::string& override_subdir) {
             << SanitizeTsvField(r.checksum_algorithm) << "\t"
             << (r.pinned ? "1" : "0") << "\n";
       }
+      out.flush();
+      out.close();
       wrote = static_cast<bool>(out);
     }
   }
@@ -644,7 +712,7 @@ bool CacheStorageIndex::LookupExistingOrRecordMiss(
   return false;
 }
 
-WireCacheEntry CacheStorageIndex::UpdateAfter304(
+std::optional<WireCacheEntry> CacheStorageIndex::UpdateAfter304(
     const std::string& key,
     const CacheRecord& existing,
     int64_t now,
@@ -656,6 +724,16 @@ WireCacheEntry CacheStorageIndex::UpdateAfter304(
   std::lock_guard<std::mutex> lock(index_mutex_);
   auto it = entries_.find(key);
   CacheRecord refreshed = (it != entries_.end()) ? it->second : existing;
+  std::error_code ec;
+  if (!fs::exists(fs::path(Utf8ToWide(refreshed.file_path)), ec)) {
+    if (it != entries_.end()) {
+      total_cached_bytes_ =
+          std::max<int64_t>(0, total_cached_bytes_ - it->second.size_bytes);
+      entries_.erase(it);
+      ScheduleIndexFlush();
+    }
+    return std::nullopt;
+  }
   refreshed.last_accessed_at_ms = now;
   refreshed.expires_at_ms = now + ttl_sec * 1000LL;
   refreshed.hit_count += 1;
@@ -663,6 +741,9 @@ WireCacheEntry CacheStorageIndex::UpdateAfter304(
   if (!new_last_mod.empty()) refreshed.last_modified = new_last_mod;
   if (!tag.empty()) refreshed.tag = tag;
   if (pinned) refreshed.pinned = true;
+  if (it == entries_.end()) {
+    total_cached_bytes_ += refreshed.size_bytes;
+  }
   entries_[key] = refreshed;
   hit_count_++;
   ScheduleIndexFlush();
@@ -935,11 +1016,12 @@ WireCacheStats CacheStorageIndex::GetStats() {
                         evictions, bytes_by_tag);
 }
 
-int CacheStorageIndex::RemoveExpiredLocked() {
+int CacheStorageIndex::RemoveExpiredLocked(const std::string& protected_key) {
   const int64_t now = CurrentTimeMs();
   std::vector<std::string> expired_keys;
   for (const auto& kv : entries_) {
-    if (!kv.second.pinned && kv.second.IsExpired(now)) {
+    if (!kv.second.pinned && kv.first != protected_key &&
+        kv.second.IsExpired(now)) {
       expired_keys.push_back(kv.first);
     }
   }
@@ -961,7 +1043,7 @@ int CacheStorageIndex::EnforceQuotaLocked(int64_t target_max_bytes,
                                           int max_entries,
                                           const std::string& eviction_policy,
                                           const std::string& protected_key) {
-  int evicted = RemoveExpiredLocked();
+  int evicted = RemoveExpiredLocked(protected_key);
   if (eviction_policy == "ttlOnly") return evicted;
   if (total_cached_bytes_ <= target_max_bytes &&
       static_cast<int>(entries_.size()) <= max_entries) {

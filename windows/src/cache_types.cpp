@@ -111,9 +111,11 @@ void ConnectionPermitLimiter::UpdateLimit(int new_limit) {
 void ConnectionPermitLimiter::NotifyAll() { cv_.notify_all(); }
 
 bool ConnectionPermitLimiter::Acquire(
-    const std::shared_ptr<DownloadControl>& control) {
+    const std::shared_ptr<DownloadControl>& control,
+    const std::function<bool()>& should_stop) {
   std::unique_lock<std::mutex> lock(mu_);
-  while (!control || !control->IsStopped()) {
+  while ((!control || !control->IsStopped()) &&
+         (!should_stop || !should_stop())) {
     if (active_ < max_limit_) {
       active_++;
       return true;

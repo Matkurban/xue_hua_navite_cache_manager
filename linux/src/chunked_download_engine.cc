@@ -51,6 +51,11 @@ void EmitProgress(const ProgressEmitter& emitter,
   }
 }
 
+bool IsIdentityEncoding(const std::string& content_encoding) {
+  const std::string enc = AsciiLower(TrimAscii(content_encoding));
+  return enc.empty() || enc == "identity";
+}
+
 std::vector<std::pair<std::string, std::string>> BuildBaseHeaders(
     const ConfigSnapshot& cfg,
     const DownloadRequest& request,
@@ -91,26 +96,28 @@ std::vector<std::pair<std::string, std::string>> BuildBaseHeaders(
 }
 
 /// 通过 `g_spawn_async_with_pipes` 非阻塞拉起 `curl` 并逐块流式回调给调用方。
-/// Spawns `curl` asynchronously via `g_spawn_async_with_pipes` and streams
-/// stdout in 64 KB chunks to `on_data`, supporting instant `SIGTERM` abort on
-/// pause/cancel.
+/// Spawns `curl` asynchronously via `g_spawn_async_with_pipes` with security
+/// hardening (`-g`, `--proto =http,https`, `--proto-redir =http,https`, `--`,
+/// `--speed-limit 1 --speed-time`), streaming stdout in 64 KB chunks to
+/// `on_data`, and unregistering child PIDs before `waitpid` to prevent PID reuse races.
 CurlStreamResult StreamViaCurlAsync(
     const std::string& url,
     int connect_timeout_sec,
-    int max_time_sec,
+    int read_timeout_sec,
     const std::vector<std::pair<std::string, std::string>>& headers,
     const std::string& header_path,
     const std::shared_ptr<DownloadControl>& control,
     const std::function<bool(const uint8_t*, size_t, const HttpHeaderMeta&)>&
-        on_data) {
+        on_data,
+    const std::function<bool()>& should_stop = nullptr) {
   CurlStreamResult result;
-  if (control && control->IsStopped()) {
+  if ((control && control->IsStopped()) || (should_stop && should_stop())) {
     result.aborted = true;
     result.error = "Download stopped";
     return result;
   }
 
-  if (!GetConnectionSemaphore().Acquire(control)) {
+  if (!GetConnectionSemaphore().Acquire(control, should_stop)) {
     result.aborted = true;
     result.error = "Download stopped";
     return result;
@@ -125,18 +132,24 @@ CurlStreamResult StreamViaCurlAsync(
   args.push_back("curl");
   args.push_back("-sS");
   args.push_back("-L");
+  args.push_back("-g");
+  args.push_back("--proto");
+  args.push_back("=http,https");
+  args.push_back("--proto-redir");
+  args.push_back("=http,https");
   args.push_back("--connect-timeout");
   args.push_back(std::to_string(std::max(1, connect_timeout_sec)));
-  if (max_time_sec > 0) {
-    args.push_back("--max-time");
-    args.push_back(std::to_string(max_time_sec));
-  }
+  args.push_back("--speed-limit");
+  args.push_back("1");
+  args.push_back("--speed-time");
+  args.push_back(std::to_string(std::max(1, read_timeout_sec)));
   args.push_back("-D");
   args.push_back(header_path);
   for (const auto& kv : headers) {
     args.push_back("-H");
     args.push_back(kv.first + ": " + kv.second);
   }
+  args.push_back("--");
   args.push_back(url);
 
   std::vector<gchar*> argv;
@@ -177,7 +190,7 @@ CurlStreamResult StreamViaCurlAsync(
   bool callback_aborted = false;
 
   while (stdout_fd >= 0) {
-    if (control && control->IsStopped()) {
+    if ((control && control->IsStopped()) || (should_stop && should_stop())) {
       result.aborted = true;
       ::kill(static_cast<pid_t>(child_pid), SIGTERM);
       break;
@@ -232,11 +245,13 @@ CurlStreamResult StreamViaCurlAsync(
     ::close(stderr_fd);
   }
 
+  // Must unregister PID BEFORE waitpid to eliminate PID reuse race with AbortAll().
+  if (control) control->UnregisterPid(child_pid);
+
   int wait_status = 0;
   while (::waitpid(static_cast<pid_t>(child_pid), &wait_status, 0) < 0 &&
          errno == EINTR) {
   }
-  if (control) control->UnregisterPid(child_pid);
   g_spawn_close_pid(child_pid);
 
   const HttpHeaderMeta final_headers = ParseHeaderFile(header_path);
@@ -245,7 +260,7 @@ CurlStreamResult StreamViaCurlAsync(
   }
   std::remove(header_path.c_str());
 
-  if (control && control->IsStopped()) {
+  if ((control && control->IsStopped()) || (should_stop && should_stop())) {
     result.aborted = true;
     result.error = "Download stopped";
     return result;
@@ -316,6 +331,7 @@ DownloadOutcome CommitDownloadedFile(const ProgressEmitter& emitter,
     if (!request.expected_checksum.empty() &&
         AsciiLower(computed_hash) != request.expected_checksum) {
       std::remove(staging_path.c_str());
+      DeletePartialFiles(root_dir, key);
       EmitProgress(
           emitter, key, request.url,
           XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_FAILED, 0, -1,
@@ -326,7 +342,8 @@ DownloadOutcome CommitDownloadedFile(const ProgressEmitter& emitter,
 
   const std::string ext =
       InferExtension(request.url, meta.content_type, request.file_ext);
-  const std::string final_path = root_dir + "/" + key + "." + ext;
+  const std::string final_path =
+      root_dir + "/" + SafeFileStem(key) + "." + ext;
   if (std::rename(staging_path.c_str(), final_path.c_str()) != 0) {
     std::remove(staging_path.c_str());
     EmitProgress(
@@ -380,9 +397,9 @@ DownloadOutcome CommitDownloadedFile(const ProgressEmitter& emitter,
       used_chunked, resumed_from_partial, chunk_count, threads_used);
 }
 
-/// 执行单流直下（用于禁用分片、小文件回退或 416 回退场景）。
-/// Executes a single-stream download directly to `<key>.tmp` with streaming
-/// progress and instant pause/cancel support.
+/// 执行单流直下（用于禁用分片、小文件回退、304 幽灵记录恢复或 416 回退场景）。
+/// Executes a single-stream download directly to a unique `.tmp` file with
+/// streaming progress, truncation detection, and instant pause/cancel support.
 DownloadOutcome ExecuteSingleStreamDownload(
     const ProgressEmitter& emitter,
     const ConfigSnapshot& cfg,
@@ -392,9 +409,13 @@ DownloadOutcome ExecuteSingleStreamDownload(
     const LinuxCacheRecord& existing,
     bool has_existing,
     const std::shared_ptr<DownloadControl>& control,
-    int64_t start_ms) {
-  const std::string tmp_path = root_dir + "/" + key + ".tmp";
-  const std::string hdr_path = root_dir + "/" + key + ".single.hdr";
+    int64_t start_ms,
+    bool allow_conditional = true) {
+  const std::string stem = SafeFileStem(key);
+  const std::string suffix = UniqueTempSuffix();
+  const std::string tmp_path = root_dir + "/" + stem + "." + suffix + ".tmp";
+  const std::string hdr_path =
+      root_dir + "/" + stem + "." + suffix + ".single.hdr";
   std::remove(tmp_path.c_str());
 
   const int fd = ::open(tmp_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0644);
@@ -407,9 +428,10 @@ DownloadOutcome ExecuteSingleStreamDownload(
   }
 
   const int connect_sec = std::max(1, (cfg.connect_timeout_ms + 999) / 1000);
-  const int total_sec =
-      std::max(1, (cfg.connect_timeout_ms + cfg.read_timeout_ms + 999) / 1000);
-  auto headers = BuildBaseHeaders(cfg, request, true, existing, has_existing);
+  const int read_sec = std::max(1, (cfg.read_timeout_ms + 999) / 1000);
+  auto headers = BuildBaseHeaders(cfg, request, allow_conditional, existing,
+                                  has_existing);
+  UpsertHeader(headers, "Accept-Encoding", "identity");
 
   SpeedTracker speed;
   int64_t written_bytes = 0;
@@ -417,7 +439,7 @@ DownloadOutcome ExecuteSingleStreamDownload(
   bool disk_error = false;
 
   const CurlStreamResult res = StreamViaCurlAsync(
-      request.url, connect_sec, total_sec, headers, hdr_path, control,
+      request.url, connect_sec, read_sec, headers, hdr_path, control,
       [&](const uint8_t* data, size_t len, const HttpHeaderMeta& meta) -> bool {
         if (!WriteAllAtOffset(fd, data, len, written_bytes)) {
           disk_error = true;
@@ -438,15 +460,6 @@ DownloadOutcome ExecuteSingleStreamDownload(
       });
   ::close(fd);
 
-  if (control && control->paused.load(std::memory_order_acquire)) {
-    std::remove(tmp_path.c_str());
-    EmitProgress(
-        emitter, key, request.url,
-        XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
-        written_bytes, res.headers.content_length, "", "Download paused", 0, 0,
-        0, 1, false, false);
-    return MakeFailure("PAUSED", "Download paused");
-  }
   if (control && control->canceled.load(std::memory_order_acquire)) {
     std::remove(tmp_path.c_str());
     if (control->delete_partial.load(std::memory_order_acquire)) {
@@ -458,6 +471,15 @@ DownloadOutcome ExecuteSingleStreamDownload(
         "", "Download canceled");
     return MakeFailure("CANCELED", "Download canceled");
   }
+  if (control && control->paused.load(std::memory_order_acquire)) {
+    std::remove(tmp_path.c_str());
+    EmitProgress(
+        emitter, key, request.url,
+        XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
+        written_bytes, res.headers.content_length, "", "Download paused", 0, 0,
+        0, 1, false, false);
+    return MakeFailure("PAUSED", "Download paused");
+  }
   if (disk_error) {
     std::remove(tmp_path.c_str());
     EmitProgress(
@@ -467,38 +489,52 @@ DownloadOutcome ExecuteSingleStreamDownload(
     return MakeFailure("DISK_WRITE_ERROR", "Disk write error");
   }
 
-  if (res.ok && res.headers.status == 304 && has_existing) {
+  if (res.ok && res.headers.status == 304 && allow_conditional && has_existing) {
     std::remove(tmp_path.c_str());
-    const LinuxCacheRecord refreshed =
+    auto refreshed =
         RefreshEntryOn304(key, existing, request, res.headers, cfg);
+    if (!refreshed.has_value()) {
+      return ExecuteSingleStreamDownload(emitter, cfg, request, key, root_dir,
+                                         existing, false, control, start_ms,
+                                         false);
+    }
     EmitProgress(
         emitter, key, request.url,
         XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CACHE_HIT,
-        refreshed.size_bytes, refreshed.size_bytes, refreshed.file_path);
+        refreshed->size_bytes, refreshed->size_bytes, refreshed->file_path);
     return MakeSuccess(
-        refreshed,
+        *refreshed,
         XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_REVALIDATED, true,
         304, CurrentTimeMs() - start_ms);
   }
 
+  const bool truncated =
+      res.headers.content_length > 0 &&
+      written_bytes != res.headers.content_length;
   const bool status_ok =
-      res.ok && res.headers.status >= 200 && res.headers.status <= 299;
+      res.ok && !truncated && res.headers.status >= 200 &&
+      res.headers.status <= 299;
   if (!status_ok) {
     std::remove(tmp_path.c_str());
     if (request.fallback_on_error && has_existing) {
+      EmitProgress(
+          emitter, key, request.url,
+          XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CACHE_HIT,
+          existing.size_bytes, existing.size_bytes, existing.file_path);
       return MakeSuccess(
           existing,
           XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_STALE_CACHE_FALLBACK,
           res.headers.status != 0, res.headers.status,
           CurrentTimeMs() - start_ms);
     }
+    const std::string err_msg =
+        truncated ? "Truncated response body" : res.error;
     EmitProgress(
         emitter, key, request.url,
         XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_FAILED, 0, -1,
-        "", res.error);
+        "", err_msg);
     return MakeFailure(
-        res.headers.status >= 400 ? "HTTP_ERROR" : "DOWNLOAD_FAILED",
-        res.error);
+        res.headers.status >= 400 ? "HTTP_ERROR" : "DOWNLOAD_FAILED", err_msg);
   }
 
   return CommitDownloadedFile(emitter, cfg, request, key, root_dir, tmp_path,
@@ -518,33 +554,42 @@ struct ChunkedRunResult {
   int64_t max_threads_used = 1;
 };
 
-/// 校验 206 响应头中的 `Content-Range` 总长度与强 `ETag` 是否与断点一致（返回 true 表示远端已变更）。
-/// Validates 206 response headers (`Content-Range` total and strong `ETag`)
-/// against checkpoint metadata; returns true if the remote resource mutated.
+/// 严格校验 206 响应头（`Content-Range` 起止偏移与总长、`Content-Encoding`、强 `ETag` 与 `Last-Modified`）。
+/// Strictly validates 206 response headers against checkpoint metadata; returns
+/// true if the remote resource mutated or violated range framing.
 bool HasRemoteResourceMutated(const HttpHeaderMeta& meta,
-                              const PartialCheckpoint& cp) {
+                              const PartialCheckpoint& cp,
+                              int64_t expected_start,
+                              int64_t expected_end) {
   if (meta.status == 200 || meta.status == 412 || meta.status == 416) {
     return true;
   }
   if (meta.status == 206) {
+    if (!IsIdentityEncoding(meta.content_encoding)) {
+      return true;
+    }
     const ContentRangeInfo cr = ParseContentRange(meta.content_range);
-    if (cr.valid && cr.total > 0 && cr.total != cp.total_bytes) {
+    if (!cr.valid || cr.is_unsatisfied || cr.start != expected_start ||
+        cr.end != expected_end || cr.total != cp.total_bytes) {
       return true;
     }
     if (!cp.etag.empty() && !IsWeakETag(cp.etag) && !meta.etag.empty() &&
         !IsWeakETag(meta.etag) && meta.etag != cp.etag) {
       return true;
     }
+    if ((cp.etag.empty() || IsWeakETag(cp.etag)) &&
+        !cp.last_modified.empty() && !meta.last_modified.empty() &&
+        meta.last_modified != cp.last_modified) {
+      return true;
+    }
   }
   return false;
 }
 
-/// 并发拉取指定索引列表中的未完成分片并通过 POSIX `pwrite` 写入 `<key>.partial`，支持
-/// `If-Range` 变更检测、指数退避重试、断点持久化与实时进度上报。
+/// 并发拉取指定索引列表中的未完成分片并通过 POSIX `pwrite` 写入 `<stem>.partial`。
 /// Downloads the specified incomplete chunk indices concurrently via POSIX
-/// `pwrite` into `<key>.partial`, with `If-Range` mutation detection (verified
-/// both in-stream and post-transfer even for 0-byte bodies), interruptible
-/// exponential backoff retries, checkpoint persistence, and progress telemetry.
+/// `pwrite` into `<stem>.partial`, with strict 206 validation, sibling abort
+/// wakeup, interruptible exponential backoff retries, and checkpoint persistence.
 ChunkedRunResult RunChunkedWorkers(
     const ProgressEmitter& emitter,
     const ConfigSnapshot& cfg,
@@ -591,9 +636,13 @@ ChunkedRunResult RunChunkedWorkers(
   std::string err_msg;
   int err_http_status = 0;
 
+  auto sibling_stopped = [&]() -> bool {
+    return failed.load(std::memory_order_acquire) ||
+           mutated.load(std::memory_order_acquire);
+  };
+
   const int connect_sec = std::max(1, (cfg.connect_timeout_ms + 999) / 1000);
-  const int read_sec =
-      std::max(1, (cfg.connect_timeout_ms + cfg.read_timeout_ms + 999) / 1000);
+  const int read_sec = std::max(1, (cfg.read_timeout_ms + 999) / 1000);
   const auto base_headers =
       BuildBaseHeaders(cfg, request, false, LinuxCacheRecord{}, false);
   const std::string if_range_val =
@@ -601,11 +650,11 @@ ChunkedRunResult RunChunkedWorkers(
           ? cp.etag
           : (!cp.last_modified.empty() ? cp.last_modified : "");
   const int64_t total_chunks = static_cast<int64_t>(cp.chunks.size());
+  const std::string stem = SafeFileStem(key);
 
   auto worker_fn = [&](int worker_id) {
     for (;;) {
-      if (control->IsStopped() || failed.load(std::memory_order_acquire) ||
-          mutated.load(std::memory_order_acquire)) {
+      if (control->IsStopped() || sibling_stopped()) {
         return;
       }
 
@@ -627,8 +676,7 @@ ChunkedRunResult RunChunkedWorkers(
       bool chunk_succeeded = false;
       int attempt = 0;
       while (attempt <= cfg.max_chunk_retries) {
-        if (control->IsStopped() || failed.load(std::memory_order_acquire) ||
-            mutated.load(std::memory_order_acquire)) {
+        if (control->IsStopped() || sibling_stopped()) {
           return;
         }
 
@@ -647,10 +695,10 @@ ChunkedRunResult RunChunkedWorkers(
           UpsertHeader(req_headers, "If-Range", if_range_val);
         }
 
-        const std::string hdr_path = root_dir + "/" + key + ".w" +
-                                     std::to_string(worker_id) + ".c" +
-                                     std::to_string(spec.index) + ".a" +
-                                     std::to_string(attempt) + ".hdr";
+        const std::string hdr_path =
+            root_dir + "/" + stem + "." + UniqueTempSuffix() + ".w" +
+            std::to_string(worker_id) + ".c" + std::to_string(spec.index) +
+            ".a" + std::to_string(attempt) + ".hdr";
 
         int64_t write_cursor = req_start;
         bool chunk_mutated = false;
@@ -664,7 +712,7 @@ ChunkedRunResult RunChunkedWorkers(
                 const HttpHeaderMeta& meta) -> bool {
               if (!checked_first_header && meta.parsed) {
                 checked_first_header = true;
-                if (HasRemoteResourceMutated(meta, cp)) {
+                if (HasRemoteResourceMutated(meta, cp, req_start, spec.end)) {
                   chunk_mutated = true;
                   return false;
                 }
@@ -703,7 +751,8 @@ ChunkedRunResult RunChunkedWorkers(
                     total_chunks, true, is_resumed);
               }
               return true;
-            });
+            },
+            sibling_stopped);
         active_threads_count.fetch_sub(1, std::memory_order_relaxed);
 
         {
@@ -725,9 +774,8 @@ ChunkedRunResult RunChunkedWorkers(
           return;
         }
 
-        // Always re-verify authoritative final response headers even when
-        // 0 bytes of body were delivered (so `on_data` was never invoked).
-        if (chunk_mutated || HasRemoteResourceMutated(res.headers, cp)) {
+        if (chunk_mutated ||
+            HasRemoteResourceMutated(res.headers, cp, req_start, spec.end)) {
           mutated.store(true, std::memory_order_release);
           control->AbortAll();
           return;
@@ -764,7 +812,7 @@ ChunkedRunResult RunChunkedWorkers(
             static_cast<int64_t>(cfg.chunk_retry_delay_ms) *
                 (1LL << std::min(attempt, 10)));
         attempt++;
-        control->SleepInterruptible(delay);
+        control->SleepInterruptible(delay, sibling_stopped);
       }
 
       if (chunk_succeeded) {
@@ -794,12 +842,12 @@ ChunkedRunResult RunChunkedWorkers(
     if (w.joinable()) w.join();
   }
 
-  if (control->paused.load(std::memory_order_acquire)) {
-    result.paused = true;
-    return result;
-  }
   if (control->canceled.load(std::memory_order_acquire)) {
     result.canceled = true;
+    return result;
+  }
+  if (control->paused.load(std::memory_order_acquire)) {
+    result.paused = true;
     return result;
   }
   if (mutated.load(std::memory_order_acquire)) {
@@ -818,12 +866,10 @@ ChunkedRunResult RunChunkedWorkers(
   return result;
 }
 
-/// 执行完整下载管线：缓存命中 -> 磁盘断点续传（含 `forceRefresh: true`）-> 首片零额外 RTT 探测
-/// 并在收到 206 响应头后立即预分配并发拉起其余分片线程 -> 流式校验与原子提交。
-/// Full download pipeline: cache lookup -> disk checkpoint resume (including
-/// `forceRefresh: true` guarded by `If-Range`) -> zero-extra-RTT first-chunk
-/// probe that immediately preallocates and spawns sibling chunk workers upon
-/// receiving 206 headers -> Chunk 0 mid-stream retry -> streaming hash & commit.
+/// 执行完整下载管线：缓存命中 -> 磁盘断点续传 -> 首片零额外 RTT 探测 -> 并发/串行分片下载 -> 校验与原子提交。
+/// Full download pipeline: cache lookup -> disk checkpoint resume -> zero-extra-RTT
+/// first-chunk probe -> parallel (or sequential when threads <= 1) chunk workers
+/// -> streaming hash & atomic commit.
 DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
                                 const DownloadRequest& request,
                                 const std::string& key,
@@ -844,13 +890,6 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
   const LinuxCacheRecord& existing = lookup.existing;
   const bool has_existing = lookup.has_existing;
 
-  if (control->paused.load(std::memory_order_acquire)) {
-    EmitProgress(
-        emitter, key, request.url,
-        XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED, 0, -1,
-        "", "Download paused");
-    return MakeFailure("PAUSED", "Download paused");
-  }
   if (control->canceled.load(std::memory_order_acquire)) {
     EmitProgress(
         emitter, key, request.url,
@@ -858,15 +897,22 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
         "", "Download canceled");
     return MakeFailure("CANCELED", "Download canceled");
   }
+  if (control->paused.load(std::memory_order_acquire)) {
+    EmitProgress(
+        emitter, key, request.url,
+        XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED, 0, -1,
+        "", "Download paused");
+    return MakeFailure("PAUSED", "Download paused");
+  }
 
   EmitProgress(
       emitter, key, request.url,
       XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_STARTED, 0, -1);
 
   const std::string root_dir = GetCacheRootDir(true);
+  const std::string stem = SafeFileStem(key);
   const bool effective_chunked =
       request.enable_chunked_download.value_or(cfg.enable_chunked);
-  // Clamp per-file concurrency to the global connection semaphore ceiling.
   const int effective_threads = std::min(
       std::max(1, request.chunk_download_threads.value_or(cfg.chunk_threads)),
       std::max(1, cfg.max_total_connections));
@@ -881,13 +927,11 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
                                        start_ms);
   }
 
-  // Allow at most 1 automatic restart if remote file mutated mid-transfer.
   for (int restart_round = 0; restart_round < 2; ++restart_round) {
     const std::string partial_path = PartialFilePath(root_dir, key);
     const std::string meta_path = PartialMetaPath(root_dir, key);
 
-    // 1. Check valid on-disk checkpoint first (even when forceRefresh == true,
-    // relying on If-Range validation to detect remote resource mutations).
+    // 1. Check valid on-disk checkpoint first.
     if (restart_round == 0 && effective_resumable) {
       auto maybe_cp = LoadPartialCheckpoint(meta_path);
       const int64_t now = CurrentTimeMs();
@@ -917,18 +961,8 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
               last_progress_ms);
           ::close(partial_fd);
 
-          if (run.paused) {
-            cp.updated_at_ms = CurrentTimeMs();
-            SavePartialCheckpoint(root_dir, cp);
-            EmitProgress(
-                emitter, key, request.url,
-                XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
-                cp.DownloadedBytes(), cp.total_bytes, "", "Download paused", 0,
-                0, cp.CompletedChunks(), static_cast<int64_t>(cp.chunks.size()),
-                true, true);
-            return MakeFailure("PAUSED", "Download paused");
-          }
-          if (run.canceled) {
+          if (run.canceled ||
+              control->canceled.load(std::memory_order_acquire)) {
             if (control->delete_partial.load(std::memory_order_acquire)) {
               DeletePartialFiles(root_dir, key);
             } else {
@@ -940,6 +974,17 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
                 XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CANCELED,
                 0, -1, "", "Download canceled");
             return MakeFailure("CANCELED", "Download canceled");
+          }
+          if (run.paused || control->paused.load(std::memory_order_acquire)) {
+            cp.updated_at_ms = CurrentTimeMs();
+            SavePartialCheckpoint(root_dir, cp);
+            EmitProgress(
+                emitter, key, request.url,
+                XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
+                cp.DownloadedBytes(), cp.total_bytes, "", "Download paused", 0,
+                0, cp.CompletedChunks(), static_cast<int64_t>(cp.chunks.size()),
+                true, true);
+            return MakeFailure("PAUSED", "Download paused");
           }
           if (run.mutated) {
             DeletePartialFiles(root_dir, key);
@@ -953,6 +998,10 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
               DeletePartialFiles(root_dir, key);
             }
             if (request.fallback_on_error && has_existing) {
+              EmitProgress(
+                  emitter, key, request.url,
+                  XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CACHE_HIT,
+                  existing.size_bytes, existing.size_bytes, existing.file_path);
               return MakeSuccess(
                   existing,
                   XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_STALE_CACHE_FALLBACK,
@@ -982,8 +1031,7 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
       }
     }
 
-    // 2. Zero-extra-RTT First-Chunk Range Probe with immediate parallel sibling
-    // worker launch upon 206 response headers.
+    // 2. Zero-extra-RTT First-Chunk Range Probe.
     const int64_t probe_end = std::max<int64_t>(0, cfg.min_chunked_bytes - 1);
     auto probe_headers =
         BuildBaseHeaders(cfg, request, true, existing, has_existing);
@@ -991,19 +1039,22 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
                  "bytes=0-" + std::to_string(probe_end));
     UpsertHeader(probe_headers, "Accept-Encoding", "identity");
 
-    const std::string probe_tmp_path = root_dir + "/" + key + ".probe.tmp";
-    const std::string probe_hdr_path = root_dir + "/" + key + ".probe.hdr";
+    const std::string suffix = UniqueTempSuffix();
+    const std::string probe_tmp_path =
+        root_dir + "/" + stem + "." + suffix + ".probe.tmp";
+    const std::string probe_hdr_path =
+        root_dir + "/" + stem + "." + suffix + ".probe.hdr";
     std::remove(probe_tmp_path.c_str());
 
     const int connect_sec = std::max(1, (cfg.connect_timeout_ms + 999) / 1000);
-    const int total_sec = std::max(
-        1, (cfg.connect_timeout_ms + cfg.read_timeout_ms + 999) / 1000);
+    const int read_sec = std::max(1, (cfg.read_timeout_ms + 999) / 1000);
 
     SpeedTracker speed;
     int64_t probe_written = 0;
     bool probe_disk_err = false;
     bool initialized_target = false;
     bool multi_chunk_started = false;
+    bool deferred_sequential_siblings = false;
     int probe_tmp_fd = -1;
     int partial_fd = -1;
 
@@ -1017,18 +1068,17 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
     std::thread sibling_thread;
 
     const CurlStreamResult probe = StreamViaCurlAsync(
-        request.url, connect_sec, total_sec, probe_headers, probe_hdr_path,
+        request.url, connect_sec, read_sec, probe_headers, probe_hdr_path,
         control,
         [&](const uint8_t* data, size_t len,
             const HttpHeaderMeta& meta) -> bool {
           if (!initialized_target) {
             initialized_target = true;
-            if (meta.parsed && meta.status == 206) {
+            if (meta.parsed && meta.status == 206 &&
+                IsIdentityEncoding(meta.content_encoding)) {
               const ContentRangeInfo cr = ParseContentRange(meta.content_range);
-              if (cr.valid && cr.total > cfg.min_chunked_bytes &&
-                  cr.end + 1 < cr.total) {
-                // Immediately preallocate <key>.partial and launch sibling
-                // chunk workers in parallel while Chunk 0 continues streaming.
+              if (cr.valid && !cr.is_unsatisfied && cr.start == 0 &&
+                  cr.total > cfg.min_chunked_bytes && cr.end + 1 < cr.total) {
                 DeletePartialFiles(root_dir, key);
                 partial_fd = ::open(partial_path.c_str(),
                                     O_CREAT | O_TRUNC | O_RDWR, 0644);
@@ -1070,18 +1120,24 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
                   sibling_indices.push_back(i);
                 }
                 if (!sibling_indices.empty()) {
-                  const int sibling_threads =
-                      std::max(1, effective_threads - 1);
-                  sibling_thread = std::thread([&, sibling_indices =
-                                                       std::move(
-                                                           sibling_indices),
-                                                sibling_threads]() {
-                    sibling_result = RunChunkedWorkers(
-                        emitter, cfg, request, key, root_dir, partial_fd, cp,
-                        cp_mutex, sibling_indices, sibling_threads, false,
-                        control, speed, downloaded_bytes, completed_chunks,
-                        active_threads, last_progress_ms);
-                  });
+                  if (effective_threads <= 1) {
+                    // Single-thread mode: run remaining chunks sequentially after Chunk 0.
+                    deferred_sequential_siblings = true;
+                    sibling_result.ok = true;
+                    sibling_result.max_threads_used = 0;
+                  } else {
+                    const int sibling_threads = effective_threads - 1;
+                    sibling_thread = std::thread([&, sibling_indices =
+                                                         std::move(
+                                                             sibling_indices),
+                                                  sibling_threads]() {
+                      sibling_result = RunChunkedWorkers(
+                          emitter, cfg, request, key, root_dir, partial_fd, cp,
+                          cp_mutex, sibling_indices, sibling_threads, false,
+                          control, speed, downloaded_bytes, completed_chunks,
+                          active_threads, last_progress_ms);
+                    });
+                  }
                 } else {
                   sibling_result.ok = true;
                   sibling_result.max_threads_used = 0;
@@ -1165,7 +1221,6 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
       probe_tmp_fd = -1;
     }
 
-    // Handle active multi-chunk transfer launched during 206 probe.
     if (multi_chunk_started) {
       active_threads.fetch_sub(1, std::memory_order_relaxed);
 
@@ -1191,8 +1246,6 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
         }
         completed_chunks.store(done_cnt, std::memory_order_relaxed);
       } else if (!control->IsStopped()) {
-        // Chunk 0 dropped mid-stream: resume and retry Chunk 0 via
-        // RunChunkedWorkers up to max_chunk_retries.
         {
           std::lock_guard<std::mutex> lock(cp_mutex);
           cp.chunks[0].written = std::min(probe_written, c0_len);
@@ -1205,6 +1258,18 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
             completed_chunks, active_threads, last_progress_ms);
       }
 
+      if (deferred_sequential_siblings && !probe_disk_err && c0_retry.ok &&
+          !control->IsStopped()) {
+        std::vector<size_t> sibling_indices;
+        for (size_t i = 1; i < cp.chunks.size(); ++i) {
+          sibling_indices.push_back(i);
+        }
+        sibling_result = RunChunkedWorkers(
+            emitter, cfg, request, key, root_dir, partial_fd, cp, cp_mutex,
+            sibling_indices, 1, false, control, speed, downloaded_bytes,
+            completed_chunks, active_threads, last_progress_ms);
+      }
+
       if (sibling_thread.joinable()) {
         sibling_thread.join();
       }
@@ -1213,18 +1278,6 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
         partial_fd = -1;
       }
 
-      if (control->paused.load(std::memory_order_acquire) ||
-          sibling_result.paused || c0_retry.paused) {
-        cp.updated_at_ms = CurrentTimeMs();
-        if (effective_resumable) SavePartialCheckpoint(root_dir, cp);
-        EmitProgress(
-            emitter, key, request.url,
-            XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
-            cp.DownloadedBytes(), cp.total_bytes, "", "Download paused", 0, 0,
-            cp.CompletedChunks(), static_cast<int64_t>(cp.chunks.size()), true,
-            false);
-        return MakeFailure("PAUSED", "Download paused");
-      }
       if (control->canceled.load(std::memory_order_acquire) ||
           sibling_result.canceled || c0_retry.canceled) {
         if (control->delete_partial.load(std::memory_order_acquire)) {
@@ -1238,6 +1291,18 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
             XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CANCELED, 0,
             -1, "", "Download canceled");
         return MakeFailure("CANCELED", "Download canceled");
+      }
+      if (control->paused.load(std::memory_order_acquire) ||
+          sibling_result.paused || c0_retry.paused) {
+        cp.updated_at_ms = CurrentTimeMs();
+        if (effective_resumable) SavePartialCheckpoint(root_dir, cp);
+        EmitProgress(
+            emitter, key, request.url,
+            XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
+            cp.DownloadedBytes(), cp.total_bytes, "", "Download paused", 0, 0,
+            cp.CompletedChunks(), static_cast<int64_t>(cp.chunks.size()), true,
+            false);
+        return MakeFailure("PAUSED", "Download paused");
       }
       if (sibling_result.mutated || c0_retry.mutated) {
         DeletePartialFiles(root_dir, key);
@@ -1264,6 +1329,10 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
                 : (!sibling_result.ok ? sibling_result.error_message
                                       : c0_retry.error_message);
         if (request.fallback_on_error && has_existing) {
+          EmitProgress(
+              emitter, key, request.url,
+              XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CACHE_HIT,
+              existing.size_bytes, existing.size_bytes, existing.file_path);
           return MakeSuccess(
               existing,
               XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_STALE_CACHE_FALLBACK,
@@ -1288,22 +1357,16 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
       if (final_meta.cache_control.empty()) {
         final_meta.cache_control = cp.cache_control;
       }
+      const int64_t peak_threads =
+          deferred_sequential_siblings
+              ? 1
+              : std::max<int64_t>(1, 1 + sibling_result.max_threads_used);
       return CommitDownloadedFile(
           emitter, cfg, request, key, root_dir, partial_path, final_meta,
           start_ms, true, false, static_cast<int64_t>(cp.chunks.size()),
-          std::max<int64_t>(1, 1 + sibling_result.max_threads_used));
+          peak_threads);
     }
 
-    // Non-multi-chunk probe outcomes (paused, canceled, disk error, 304, 200,
-    // 416, small 206, or error).
-    if (control->paused.load(std::memory_order_acquire)) {
-      std::remove(probe_tmp_path.c_str());
-      EmitProgress(
-          emitter, key, request.url,
-          XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
-          probe_written, -1, "", "Download paused");
-      return MakeFailure("PAUSED", "Download paused");
-    }
     if (control->canceled.load(std::memory_order_acquire)) {
       std::remove(probe_tmp_path.c_str());
       if (control->delete_partial.load(std::memory_order_acquire)) {
@@ -1315,6 +1378,14 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
           -1, "", "Download canceled");
       return MakeFailure("CANCELED", "Download canceled");
     }
+    if (control->paused.load(std::memory_order_acquire)) {
+      std::remove(probe_tmp_path.c_str());
+      EmitProgress(
+          emitter, key, request.url,
+          XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
+          probe_written, -1, "", "Download paused");
+      return MakeFailure("PAUSED", "Download paused");
+    }
     if (probe_disk_err) {
       std::remove(probe_tmp_path.c_str());
       EmitProgress(
@@ -1324,25 +1395,36 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
       return MakeFailure("DISK_WRITE_ERROR", "Disk write error");
     }
 
-    // 304 Not Modified
     if (probe.ok && probe.headers.status == 304 && has_existing) {
       std::remove(probe_tmp_path.c_str());
-      const LinuxCacheRecord refreshed =
+      auto refreshed =
           RefreshEntryOn304(key, existing, request, probe.headers, cfg);
+      if (!refreshed.has_value()) {
+        return ExecuteSingleStreamDownload(emitter, cfg, request, key, root_dir,
+                                           existing, false, control, start_ms,
+                                           false);
+      }
       EmitProgress(
           emitter, key, request.url,
           XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CACHE_HIT,
-          refreshed.size_bytes, refreshed.size_bytes, refreshed.file_path);
+          refreshed->size_bytes, refreshed->size_bytes, refreshed->file_path);
       return MakeSuccess(
-          refreshed,
+          *refreshed,
           XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_REVALIDATED,
           true, 304, CurrentTimeMs() - start_ms);
     }
 
-    // 200 OK (server ignored Range or returned full file in 1 RTT)
     if (probe.ok && probe.headers.status == 200) {
+      if (probe.headers.content_length > 0 &&
+          probe_written != probe.headers.content_length) {
+        std::remove(probe_tmp_path.c_str());
+        EmitProgress(
+            emitter, key, request.url,
+            XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_FAILED, 0,
+            -1, "", "Truncated response body");
+        return MakeFailure("DOWNLOAD_FAILED", "Truncated response body");
+      }
       if (!initialized_target) {
-        // 0-byte 200 OK body: create empty staging file before commit.
         const int empty_fd =
             ::open(probe_tmp_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0644);
         if (empty_fd >= 0) ::close(empty_fd);
@@ -1352,7 +1434,6 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
                                   false, false, 1, 1);
     }
 
-    // 416 Range Not Satisfiable
     if (probe.headers.status == 416) {
       const ContentRangeInfo cr = ParseContentRange(probe.headers.content_range);
       if (cr.valid && cr.is_unsatisfied && cr.total == 0) {
@@ -1373,22 +1454,28 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
                                          start_ms);
     }
 
-    // 206 Partial Content that fit within the first probe chunk
     if (probe.ok && probe.headers.status == 206) {
       const ContentRangeInfo cr = ParseContentRange(probe.headers.content_range);
-      if (!cr.valid || cr.total <= 0) {
+      if (!cr.valid || cr.is_unsatisfied || cr.start != 0 || cr.total <= 0 ||
+          !IsIdentityEncoding(probe.headers.content_encoding)) {
         std::remove(probe_tmp_path.c_str());
         return ExecuteSingleStreamDownload(emitter, cfg, request, key, root_dir,
                                            existing, has_existing, control,
                                            start_ms);
       }
       if (cr.end + 1 >= cr.total || cr.total <= cfg.min_chunked_bytes) {
+        if (probe_written != cr.total) {
+          std::remove(probe_tmp_path.c_str());
+          EmitProgress(
+              emitter, key, request.url,
+              XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_FAILED, 0,
+              -1, "", "Truncated response body");
+          return MakeFailure("DOWNLOAD_FAILED", "Truncated response body");
+        }
         return CommitDownloadedFile(emitter, cfg, request, key, root_dir,
                                     probe_tmp_path, probe.headers, start_ms,
                                     false, false, 1, 1);
       }
-      // Fallback: 206 header wasn't available until after exit; promote
-      // probe_tmp_path to partial_path and run remaining workers.
       DeletePartialFiles(root_dir, key);
       if (std::rename(probe_tmp_path.c_str(), partial_path.c_str()) != 0) {
         std::remove(probe_tmp_path.c_str());
@@ -1443,18 +1530,7 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
           completed_chunks, active_threads, last_progress_ms);
       ::close(fd);
 
-      if (run.paused) {
-        cp.updated_at_ms = CurrentTimeMs();
-        if (effective_resumable) SavePartialCheckpoint(root_dir, cp);
-        EmitProgress(
-            emitter, key, request.url,
-            XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
-            cp.DownloadedBytes(), cp.total_bytes, "", "Download paused", 0, 0,
-            cp.CompletedChunks(), static_cast<int64_t>(cp.chunks.size()), true,
-            false);
-        return MakeFailure("PAUSED", "Download paused");
-      }
-      if (run.canceled) {
+      if (run.canceled || control->canceled.load(std::memory_order_acquire)) {
         if (control->delete_partial.load(std::memory_order_acquire)) {
           DeletePartialFiles(root_dir, key);
         } else if (effective_resumable) {
@@ -1466,6 +1542,17 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
             XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CANCELED, 0,
             -1, "", "Download canceled");
         return MakeFailure("CANCELED", "Download canceled");
+      }
+      if (run.paused || control->paused.load(std::memory_order_acquire)) {
+        cp.updated_at_ms = CurrentTimeMs();
+        if (effective_resumable) SavePartialCheckpoint(root_dir, cp);
+        EmitProgress(
+            emitter, key, request.url,
+            XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
+            cp.DownloadedBytes(), cp.total_bytes, "", "Download paused", 0, 0,
+            cp.CompletedChunks(), static_cast<int64_t>(cp.chunks.size()), true,
+            false);
+        return MakeFailure("PAUSED", "Download paused");
       }
       if (run.mutated) {
         DeletePartialFiles(root_dir, key);
@@ -1479,6 +1566,10 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
           DeletePartialFiles(root_dir, key);
         }
         if (request.fallback_on_error && has_existing) {
+          EmitProgress(
+              emitter, key, request.url,
+              XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CACHE_HIT,
+              existing.size_bytes, existing.size_bytes, existing.file_path);
           return MakeSuccess(
               existing,
               XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_STALE_CACHE_FALLBACK,
@@ -1497,9 +1588,12 @@ DownloadOutcome ExecuteDownload(const ProgressEmitter& emitter,
           std::max<int64_t>(1, run.max_threads_used));
     }
 
-    // Other error status from probe
     std::remove(probe_tmp_path.c_str());
     if (request.fallback_on_error && has_existing) {
+      EmitProgress(
+          emitter, key, request.url,
+          XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CACHE_HIT,
+          existing.size_bytes, existing.size_bytes, existing.file_path);
       return MakeSuccess(
           existing,
           XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_RESULT_SOURCE_STALE_CACHE_FALLBACK,
@@ -1528,18 +1622,25 @@ void FinishInFlight(const std::string& key,
                     const std::shared_ptr<InFlightDownload>& state,
                     const DownloadOutcome& outcome) {
   std::vector<std::function<void(const DownloadOutcome&)>> waiters;
+  std::vector<PendingDownloadRequest> pending;
   {
     std::lock_guard<std::mutex> lock(g_flight_mutex);
     auto it = g_in_flight.find(key);
     if (it != g_in_flight.end() && it->second == state) {
       waiters.swap(it->second->waiters);
+      pending.swap(it->second->pending_after_stop);
       g_in_flight.erase(it);
     } else if (state) {
       waiters.swap(state->waiters);
+      pending.swap(state->pending_after_stop);
     }
   }
   for (const auto& waiter : waiters) {
     waiter(outcome);
+  }
+  for (auto& p : pending) {
+    ScheduleDownload(p.request, std::move(p.progress_emitter),
+                     std::move(p.callback));
   }
 }
 
@@ -1582,7 +1683,13 @@ void ScheduleDownload(const DownloadRequest& request,
     std::lock_guard<std::mutex> lock(g_flight_mutex);
     auto existing = g_in_flight.find(key);
     if (existing != g_in_flight.end()) {
-      existing->second->waiters.push_back(std::move(callback));
+      if (existing->second->control && existing->second->control->IsStopped()) {
+        existing->second->pending_after_stop.push_back(
+            PendingDownloadRequest{request, std::move(progress_emitter),
+                                   std::move(callback)});
+      } else {
+        existing->second->waiters.push_back(std::move(callback));
+      }
       return;
     }
     state = std::make_shared<InFlightDownload>();
@@ -1594,18 +1701,18 @@ void ScheduleDownload(const DownloadRequest& request,
       GetDownloadPool().Post([request, key, state, progress_emitter]() {
         DownloadOutcome outcome;
         try {
-          if (state->control->paused.load(std::memory_order_acquire)) {
-            outcome = MakeFailure("PAUSED", "Download paused");
-            EmitProgress(
-                progress_emitter, key, request.url,
-                XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
-                0, -1, "", "Download paused");
-          } else if (state->control->canceled.load(std::memory_order_acquire)) {
+          if (state->control->canceled.load(std::memory_order_acquire)) {
             outcome = MakeFailure("CANCELED", "Download canceled");
             EmitProgress(
                 progress_emitter, key, request.url,
                 XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_CANCELED,
                 0, -1, "", "Download canceled");
+          } else if (state->control->paused.load(std::memory_order_acquire)) {
+            outcome = MakeFailure("PAUSED", "Download paused");
+            EmitProgress(
+                progress_emitter, key, request.url,
+                XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_PAUSED,
+                0, -1, "", "Download paused");
           } else {
             outcome = ExecuteDownload(progress_emitter, request, key,
                                       state->control);
@@ -1664,6 +1771,22 @@ bool PauseInFlightDownload(const std::string& key_or_url) {
     return true;
   }
   return false;
+}
+
+void AbortAllInFlightDownloads() {
+  std::vector<std::shared_ptr<DownloadControl>> controls;
+  {
+    std::lock_guard<std::mutex> lock(g_flight_mutex);
+    for (const auto& kv : g_in_flight) {
+      if (kv.second && kv.second->control) {
+        controls.push_back(kv.second->control);
+      }
+    }
+  }
+  for (const auto& ctrl : controls) {
+    ctrl->RequestCancel(false);
+  }
+  GetConnectionSemaphore().NotifyAll();
 }
 
 }  // namespace xue_hua_cache

@@ -3,9 +3,9 @@ import 'dart:math' as math;
 
 import 'package:web/web.dart' as web;
 
-/// 活跃下载任务的取消与暂停控制句柄。
+/// 活跃下载任务的取消、暂停与同胞致命错误控制句柄。
 ///
-/// Cancellation and pause control handle for an active Web download.
+/// Cancellation, pause, and sibling fatal-error control handle for an active Web download.
 final class WebDownloadControl {
   /// 构造下载控制句柄。
   ///
@@ -18,18 +18,51 @@ final class WebDownloadControl {
   /// 标记是否触发取消 / Whether cancel has been requested.
   bool canceled = false;
 
+  /// 标记是否因致命错误或远端变更而中止 / Whether aborted due to a fatal error or remote mutation.
+  bool failed = false;
+
   /// 取消时是否删除临时断点 / Whether to delete partial data on cancel.
   bool deletePartialOnCancel = true;
 
   /// 当前活跃的所有 `AbortController` 集合 / Active `AbortController` instances.
   final Set<web.AbortController> controllers = <web.AbortController>{};
 
-  /// 是否已处于暂停或取消状态 / Whether either paused or canceled.
+  final List<void Function()> _stopListeners = <void Function()>[];
+
+  /// 是否已处于用户暂停或取消状态 / Whether either paused or canceled.
   bool get isStopped => paused || canceled;
 
-  /// 立即中止当前任务关联的全部 `fetch()` 请求。
+  /// 是否已因暂停、取消或致命错误而中止 / Whether paused, canceled, or failed.
+  bool get isAborted => paused || canceled || failed;
+
+  /// 注册任务中止监听回调（若已中止则立即触发）。
   ///
-  /// Immediately aborts all active `fetch()` requests belonging to this task.
+  /// Registers a callback invoked when this download is paused, canceled, or failed.
+  ///
+  /// 参数 / Parameters:
+  /// - [listener]: 中止时执行的回调函数 / Callback invoked on abort.
+  void addStopListener(void Function() listener) {
+    if (isAborted) {
+      listener();
+      return;
+    }
+    _stopListeners.add(listener);
+  }
+
+  /// 移除已注册的中止监听回调。
+  ///
+  /// Unregisters a previously added stop listener.
+  ///
+  /// 参数 / Parameters:
+  /// - [listener]: 待移除的回调函数 / Callback to remove.
+  void removeStopListener(void Function() listener) {
+    _stopListeners.remove(listener);
+  }
+
+  /// 立即中止当前任务关联的全部 `fetch()` 请求并唤醒所有等待信号量的协程。
+  ///
+  /// Immediately aborts all active `fetch()` requests belonging to this task
+  /// and wakes all waiters blocked on semaphore acquisition.
   void abortAll() {
     for (final web.AbortController c in List<web.AbortController>.from(
       controllers,
@@ -39,12 +72,40 @@ final class WebDownloadControl {
       } catch (_) {}
     }
     controllers.clear();
+    if (_stopListeners.isNotEmpty) {
+      final List<void Function()> listeners = List<void Function()>.from(
+        _stopListeners,
+      );
+      _stopListeners.clear();
+      for (final void Function() fn in listeners) {
+        try {
+          fn();
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// 标记致命错误并立即中止所有活跃请求与排队等待者。
+  ///
+  /// Marks the task as failed and immediately aborts all active requests and waiters.
+  void markFailed() {
+    failed = true;
+    abortAll();
   }
 }
 
-/// 异步全局连接计数信号量，用于限制 Web 端并发 `fetch()` 连接总数。
+final class _SemaphoreWaiter {
+  _SemaphoreWaiter(this.completer, this.control, this.onStop);
+
+  final Completer<bool> completer;
+  final WebDownloadControl control;
+  final void Function() onStop;
+}
+
+/// 异步全局连接计数信号量，支持暂停/取消/致命错误即时中断等待。
 ///
-/// Async semaphore enforcing the global `maxTotalDownloadConnections` cap on Web.
+/// Async semaphore enforcing the global `maxTotalDownloadConnections` cap on Web
+/// with immediate interruptible wakeup when a download stops or fails.
 final class WebAsyncSemaphore {
   /// 构造容量为 [_maxPermits] 的信号量。
   ///
@@ -56,7 +117,7 @@ final class WebAsyncSemaphore {
 
   int _maxPermits;
   int _inUse = 0;
-  final List<Completer<void>> _waiters = <Completer<void>>[];
+  final List<_SemaphoreWaiter> _waiters = <_SemaphoreWaiter>[];
 
   /// 动态更新最大连接数上限并唤醒可继续执行的等待者。
   ///
@@ -69,19 +130,35 @@ final class WebAsyncSemaphore {
     _drain();
   }
 
-  /// 获取一个连接许可。
+  /// 获取一个连接许可；若 [control] 已暂停、取消或失败则立即返回 `false`。
   ///
-  /// Acquires one connection permit.
+  /// Acquires one connection permit; returns `false` immediately if [control] is aborted.
+  ///
+  /// 参数 / Parameters:
+  /// - [control]: 当前下载控制句柄 / Active download control handle.
   ///
   /// 返回 / Returns:
-  /// 获取许可后完成的 [Future] / A [Future] that completes once a permit is acquired.
-  Future<void> acquire() {
+  /// 成功获取许可返回 `true`，被中断返回 `false` / `true` if acquired, `false` if interrupted.
+  Future<bool> acquire(WebDownloadControl control) {
+    if (control.isAborted) {
+      return Future<bool>.value(false);
+    }
     if (_inUse < _maxPermits) {
       _inUse++;
-      return Future<void>.value();
+      return Future<bool>.value(true);
     }
-    final Completer<void> completer = Completer<void>();
-    _waiters.add(completer);
+    final Completer<bool> completer = Completer<bool>();
+    late final _SemaphoreWaiter waiter;
+    void onStop() {
+      _waiters.remove(waiter);
+      if (!completer.isCompleted) {
+        completer.complete(false);
+      }
+    }
+
+    waiter = _SemaphoreWaiter(completer, control, onStop);
+    _waiters.add(waiter);
+    control.addStopListener(onStop);
     return completer.future;
   }
 
@@ -100,11 +177,17 @@ final class WebAsyncSemaphore {
   /// Wakes queued waiters in FIFO order while permit capacity is available.
   void _drain() {
     while (_inUse < _maxPermits && _waiters.isNotEmpty) {
-      final Completer<void> next = _waiters.removeAt(0);
-      if (!next.isCompleted) {
-        _inUse++;
-        next.complete();
+      final _SemaphoreWaiter next = _waiters.removeAt(0);
+      next.control.removeStopListener(next.onStop);
+      if (next.completer.isCompleted) {
+        continue;
       }
+      if (next.control.isAborted) {
+        next.completer.complete(false);
+        continue;
+      }
+      _inUse++;
+      next.completer.complete(true);
     }
   }
 }

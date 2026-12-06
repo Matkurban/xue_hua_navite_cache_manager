@@ -1,8 +1,47 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
+
+/// 按原始尺寸与目标最大宽高计算等比下采样尺寸，且永不放大原图。
+///
+/// Computes aspect-ratio-preserving downsample bounds without upscaling small images.
+///
+/// 参数 / Parameters:
+/// - [intrinsicWidth]: 图像原始像素宽度 / Intrinsic image width in pixels.
+/// - [intrinsicHeight]: 图像原始像素高度 / Intrinsic image height in pixels.
+/// - [maxWidth]: 可选目标最大宽度（像素）/ Optional maximum width in pixels.
+/// - [maxHeight]: 可选目标最大高度（像素）/ Optional maximum height in pixels.
+///
+/// 返回 / Returns:
+/// 计算后的 [ui.TargetImageSize] / Computed [ui.TargetImageSize].
+ui.TargetImageSize _computeTargetImageSize(
+  int intrinsicWidth,
+  int intrinsicHeight,
+  int? maxWidth,
+  int? maxHeight,
+) {
+  if (intrinsicWidth <= 0 || intrinsicHeight <= 0) {
+    return const ui.TargetImageSize();
+  }
+  double scale = 1.0;
+  if (maxWidth != null && maxHeight != null) {
+    scale = math.min(maxWidth / intrinsicWidth, maxHeight / intrinsicHeight);
+  } else if (maxWidth != null) {
+    scale = maxWidth / intrinsicWidth;
+  } else if (maxHeight != null) {
+    scale = maxHeight / intrinsicHeight;
+  }
+  if (scale >= 1.0) {
+    return const ui.TargetImageSize();
+  }
+  return ui.TargetImageSize(
+    width: (intrinsicWidth * scale).round().clamp(1, 65536),
+    height: (intrinsicHeight * scale).round().clamp(1, 65536),
+  );
+}
 
 /// 直接在 Flutter Engine IO 线程中通过 [filePath] 零拷贝加载图像到 [ui.ImmutableBuffer]，
 /// 避免大体积图像字节数组跨越 FFI/JNI/平台通道复制。
@@ -39,23 +78,12 @@ Future<ui.Codec> loadFileImageCodec(
   return decode(
     buffer,
     getTargetSize: (maxWidth != null || maxHeight != null)
-        ? (int intrinsicWidth, int intrinsicHeight) {
-            if (maxWidth != null && maxHeight != null) {
-              return ui.TargetImageSize(width: maxWidth, height: maxHeight);
-            }
-            if (maxWidth != null) {
-              final ratio = maxWidth / intrinsicWidth;
-              return ui.TargetImageSize(
-                width: maxWidth,
-                height: (intrinsicHeight * ratio).round().clamp(1, 65536),
-              );
-            }
-            final ratio = maxHeight! / intrinsicHeight;
-            return ui.TargetImageSize(
-              width: (intrinsicWidth * ratio).round().clamp(1, 65536),
-              height: maxHeight,
-            );
-          }
+        ? (int intrinsicWidth, int intrinsicHeight) => _computeTargetImageSize(
+            intrinsicWidth,
+            intrinsicHeight,
+            maxWidth,
+            maxHeight,
+          )
         : null,
   );
 }
@@ -82,23 +110,12 @@ Future<ui.Codec> decodeImageBytes(
   return decode(
     buffer,
     getTargetSize: (maxWidth != null || maxHeight != null)
-        ? (int intrinsicWidth, int intrinsicHeight) {
-            if (maxWidth != null && maxHeight != null) {
-              return ui.TargetImageSize(width: maxWidth, height: maxHeight);
-            }
-            if (maxWidth != null) {
-              final ratio = maxWidth / intrinsicWidth;
-              return ui.TargetImageSize(
-                width: maxWidth,
-                height: (intrinsicHeight * ratio).round().clamp(1, 65536),
-              );
-            }
-            final ratio = maxHeight! / intrinsicHeight;
-            return ui.TargetImageSize(
-              width: (intrinsicWidth * ratio).round().clamp(1, 65536),
-              height: maxHeight,
-            );
-          }
+        ? (int intrinsicWidth, int intrinsicHeight) => _computeTargetImageSize(
+            intrinsicWidth,
+            intrinsicHeight,
+            maxWidth,
+            maxHeight,
+          )
         : null,
   );
 }

@@ -336,16 +336,20 @@ internal class ConnectionPermitLimiter(initialLimit: Int) {
     }
 
     /**
-     * 阻塞申请一个连接许可，等待期间响应 [control] 的暂停/取消信号。
+     * 阻塞申请一个连接许可，等待期间响应 [control] 的暂停/取消信号及额外 [shouldStop] 中止谓词。
      *
-     * Acquires a connection permit while polling and waking immediately on [control] stop signals.
+     * Acquires a connection permit while polling and waking immediately on [control] or [shouldStop].
      *
      * @param control 下载控制句柄 / Download control handle checked during waiting.
-     * @return 获取成功返回 `true`，若被暂停、取消或线程中断则返回 `false` / `true` if acquired, `false` if stopped.
+     * @param shouldStop 可选附加中止判断谓词（如检测同胞分片致命错误）/ Optional extra stop predicate.
+     * @return 获取成功返回 `true`，若被暂停、取消、中止或线程中断则返回 `false` / `true` if acquired, `false` if stopped.
      */
-    fun acquire(control: DownloadControl): Boolean {
+    fun acquire(
+        control: DownloadControl,
+        shouldStop: () -> Boolean = { control.isStopped() },
+    ): Boolean {
         lock.withLock {
-            while (!control.isStopped()) {
+            while (!control.isStopped() && !shouldStop()) {
                 if (activePermits < maxPermits) {
                     activePermits++
                     return true

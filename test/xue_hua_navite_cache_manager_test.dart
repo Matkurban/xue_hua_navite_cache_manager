@@ -1214,9 +1214,15 @@ void main() {
   });
 
   test('WebCacheControlUtils resolves Cache-Control max-age for 304 and 200 responses', () {
-    expect(WebCacheControlUtils.parseMaxAgeSeconds('public, max-age=3600'), 3600);
+    expect(
+      WebCacheControlUtils.parseMaxAgeSeconds('public, max-age=3600'),
+      3600,
+    );
     expect(WebCacheControlUtils.parseMaxAgeSeconds('MAX-AGE = 0'), 0);
-    expect(WebCacheControlUtils.parseMaxAgeSeconds('s-maxage=120, max-age=60'), 60);
+    expect(
+      WebCacheControlUtils.parseMaxAgeSeconds('s-maxage=120, max-age=60'),
+      60,
+    );
     expect(WebCacheControlUtils.parseMaxAgeSeconds('no-cache'), isNull);
     expect(WebCacheControlUtils.parseMaxAgeSeconds(null), isNull);
 

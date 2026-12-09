@@ -13,9 +13,9 @@ dependencies:
   xue_hua_navite_cache_manager:
     path: ../
   cupertino_icons: ^2.0.0
-  material_ui: ^1.12.0
+  material_ui: ^1.13.0
   flex_color_scheme: ^9.0.0
-  cupertino_ui: ^1.1.7
+  cupertino_ui: ^1.1.8
   signals_flutter: ^7.1.0
 
 dev_dependencies:

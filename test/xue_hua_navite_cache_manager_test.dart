@@ -5,6 +5,7 @@ import 'package:xue_hua_navite_cache_manager/src/cache_backend.dart';
 import 'package:xue_hua_navite_cache_manager/src/cache_hash_utils.dart';
 import 'package:xue_hua_navite_cache_manager/src/pigeon/cache_messages.g.dart';
 import 'package:xue_hua_navite_cache_manager/src/pigeon_cache_backend.dart';
+import 'package:xue_hua_navite_cache_manager/src/web/web_cache_control_utils.dart';
 import 'package:xue_hua_navite_cache_manager/xue_hua_navite_cache_manager.dart';
 
 /// 1x1 transparent PNG image bytes for testing [CachedNetworkImageProvider] and [CachedNetworkImage].
@@ -1209,6 +1210,47 @@ void main() {
     expect(
       CacheHashUtils.sha256Hex(abcBytes),
       'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
+  });
+
+  test('WebCacheControlUtils resolves Cache-Control max-age for 304 and 200 responses', () {
+    expect(WebCacheControlUtils.parseMaxAgeSeconds('public, max-age=3600'), 3600);
+    expect(WebCacheControlUtils.parseMaxAgeSeconds('MAX-AGE = 0'), 0);
+    expect(WebCacheControlUtils.parseMaxAgeSeconds('s-maxage=120, max-age=60'), 60);
+    expect(WebCacheControlUtils.parseMaxAgeSeconds('no-cache'), isNull);
+    expect(WebCacheControlUtils.parseMaxAgeSeconds(null), isNull);
+
+    // Uses Cache-Control max-age when requestTtlSeconds is null and respectHttpCacheHeaders is true
+    expect(
+      WebCacheControlUtils.resolveTtlSeconds(
+        requestTtlSeconds: null,
+        defaultTtlSeconds: 86400,
+        respectHttpCacheHeaders: true,
+        cacheControl: 'public, max-age=1800',
+      ),
+      1800,
+    );
+
+    // Ignores Cache-Control max-age when respectHttpCacheHeaders is false
+    expect(
+      WebCacheControlUtils.resolveTtlSeconds(
+        requestTtlSeconds: null,
+        defaultTtlSeconds: 86400,
+        respectHttpCacheHeaders: false,
+        cacheControl: 'public, max-age=1800',
+      ),
+      86400,
+    );
+
+    // Explicit requestTtlSeconds takes precedence over Cache-Control max-age
+    expect(
+      WebCacheControlUtils.resolveTtlSeconds(
+        requestTtlSeconds: 300,
+        defaultTtlSeconds: 86400,
+        respectHttpCacheHeaders: true,
+        cacheControl: 'public, max-age=1800',
+      ),
+      300,
     );
   });
 }

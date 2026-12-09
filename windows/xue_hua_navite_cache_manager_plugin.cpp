@@ -3,7 +3,8 @@
 #endif
 
 #include "xue_hua_navite_cache_manager_plugin.h"
-#include "src/cache_utils.h"
+#include "src/plugin/prefetch_state.h"
+#include "src/util/cache_utils.h"
 
 #include <windows.h>
 #include <objbase.h>
@@ -55,11 +56,6 @@ LRESULT CALLBACK PlatformThreadWndProc(HWND hwnd,
 
 }  // namespace
 
-struct XueHuaNaviteCacheManagerPlugin::EventDispatchState {
-  std::mutex mu;
-  bool alive = true;
-  std::shared_ptr<CacheProgressFlutterApi> flutter_api;
-};
 
 // static
 void XueHuaNaviteCacheManagerPlugin::RegisterWithRegistrar(
@@ -121,7 +117,7 @@ XueHuaNaviteCacheManagerPlugin::~XueHuaNaviteCacheManagerPlugin() {
   StopPlatformDispatcher();
 }
 
-std::shared_ptr<XueHuaNaviteCacheManagerPlugin::EventDispatchState>
+std::shared_ptr<EventDispatchState>
 XueHuaNaviteCacheManagerPlugin::CopyEventState() const {
   std::lock_guard<std::mutex> lock(event_state_mu_);
   return event_state_;
@@ -312,11 +308,6 @@ void XueHuaNaviteCacheManagerPlugin::PrefetchAll(
 
   PostIoJob([this, parsed = std::move(parsed), shared_reply, dispatch]() {
     storage_->EnsureIndexLoaded();
-    struct PrefetchState {
-      std::mutex mu;
-      size_t remaining = 0;
-      std::vector<std::optional<WireCacheEntry>> slots;
-    };
     auto prefetch_state = std::make_shared<PrefetchState>();
     prefetch_state->remaining = parsed.size();
     prefetch_state->slots.resize(parsed.size());

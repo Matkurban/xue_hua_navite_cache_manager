@@ -15,8 +15,9 @@
 #include <vector>
 
 #include "messages.g.h"
-#include "src/cache_storage_index.h"
-#include "src/chunked_download_engine.h"
+#include "src/download/chunked_download_engine.h"
+#include "src/plugin/event_dispatch_state.h"
+#include "src/storage/cache_storage_index.h"
 
 namespace xue_hua_navite_cache_manager {
 
@@ -146,7 +147,6 @@ class XueHuaNaviteCacheManagerPlugin : public flutter::Plugin,
   void StartPlatformDispatcher();
   void StopPlatformDispatcher();
 
-  struct EventDispatchState;
   std::shared_ptr<EventDispatchState> CopyEventState() const;
 
   flutter::PluginRegistrarWindows* registrar_ = nullptr;

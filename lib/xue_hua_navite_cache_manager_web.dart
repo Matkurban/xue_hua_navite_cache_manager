@@ -10,6 +10,7 @@ import 'package:web/web.dart' as web;
 import 'src/cache_backend.dart';
 import 'src/cache_hash_utils.dart';
 import 'src/cache_models.dart';
+import 'src/web/web_cache_control_utils.dart';
 import 'src/web/web_download_control.dart';
 import 'src/web/web_http_utils.dart';
 import 'src/web/web_partial_models.dart';
@@ -1631,7 +1632,12 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
     required int startTime,
   }) {
     final int now = DateTime.now().millisecondsSinceEpoch;
-    final int ttlSec = request.ttlSeconds ?? _config.defaultTtlSeconds;
+    final int ttlSec = WebCacheControlUtils.resolveTtlSeconds(
+      requestTtlSeconds: request.ttlSeconds,
+      defaultTtlSeconds: _config.defaultTtlSeconds,
+      respectHttpCacheHeaders: _config.respectHttpCacheHeaders,
+      cacheControl: response.headers.get('cache-control'),
+    );
     final Uint8List? cachedBytes = _memoryBlobs[key];
     final String livePath = cachedBytes != null
         ? _ensureBlobUrl(
@@ -1734,21 +1740,12 @@ class XueHuaNaviteCacheManagerWeb implements CacheBackend {
       }
     }
 
-    int ttlSeconds = request.ttlSeconds ?? _config.defaultTtlSeconds;
-    if (request.ttlSeconds == null &&
-        _config.respectHttpCacheHeaders &&
-        cacheControl != null) {
-      final RegExpMatch? match = RegExp(
-        r'(?:^|[,\s])max-age\s*=\s*(\d+)',
-        caseSensitive: false,
-      ).firstMatch(cacheControl);
-      if (match != null) {
-        final int? parsed = int.tryParse(match.group(1)!);
-        if (parsed != null && parsed >= 0) {
-          ttlSeconds = parsed;
-        }
-      }
-    }
+    final int ttlSeconds = WebCacheControlUtils.resolveTtlSeconds(
+      requestTtlSeconds: request.ttlSeconds,
+      defaultTtlSeconds: _config.defaultTtlSeconds,
+      respectHttpCacheHeaders: _config.respectHttpCacheHeaders,
+      cacheControl: cacheControl,
+    );
 
     await _putBrowserCacheBytes(key, bytes, mimeType);
     final int now = DateTime.now().millisecondsSinceEpoch;

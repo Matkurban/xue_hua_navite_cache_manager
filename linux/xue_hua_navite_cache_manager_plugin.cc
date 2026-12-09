@@ -17,10 +17,13 @@
 #include <vector>
 
 #include "messages.g.h"
-#include "src/cache_storage_index.h"
-#include "src/cache_types.h"
-#include "src/cache_utils.h"
-#include "src/chunked_download_engine.h"
+#include "src/download/chunked_download_engine.h"
+#include "src/download/worker_pool.h"
+#include "src/plugin/main_callback_task.h"
+#include "src/plugin/prefetch_state.h"
+#include "src/plugin/progress_payload.h"
+#include "src/storage/cache_storage_index.h"
+#include "src/util/cache_utils.h"
 #include "xue_hua_navite_cache_manager_plugin_private.h"
 
 #define XUE_HUA_NAVITE_CACHE_MANAGER_PLUGIN(obj) \
@@ -82,24 +85,6 @@ static void OnProgressReply(GObject* source_object,
           XUE_HUA_CACHE_CACHE_PROGRESS_FLUTTER_API(source_object), res, &error);
   (void)response;
 }
-
-struct ProgressPayload {
-  std::shared_ptr<XueHuaNaviteCacheManagerPlugin> self;
-  std::string key;
-  std::string url;
-  XueHuaCacheWireCacheTransferState state =
-      XUE_HUA_NAVITE_CACHE_MANAGER_WIRE_CACHE_TRANSFER_STATE_STARTED;
-  std::string file_path;
-  std::string error;
-  int64_t bytes = 0;
-  int64_t total = 0;
-  int64_t speed_bps = 0;
-  int64_t active_threads = 0;
-  int64_t completed_chunks = 0;
-  int64_t total_chunks = 0;
-  bool is_chunked = false;
-  bool is_resumed = false;
-};
 
 static gboolean ProgressOnMain(gpointer data) {
   std::unique_ptr<ProgressPayload> payload(static_cast<ProgressPayload*>(data));
@@ -168,12 +153,6 @@ ProgressEmitter MakeProgressEmitter(
                  is_chunked, is_resumed);
   };
 }
-
-struct MainCallbackTask {
-  std::shared_ptr<XueHuaNaviteCacheManagerPlugin> self;
-  std::shared_ptr<XueHuaCacheCacheHostApiResponseHandle> handle;
-  std::function<void()> callback;
-};
 
 static gboolean RunMainCallback(gpointer data) {
   std::unique_ptr<MainCallbackTask> task(static_cast<MainCallbackTask*>(data));
@@ -367,12 +346,6 @@ void HandlePrefetchAll(FlValue* requests,
   const bool queued = GetIoPool().Post([self_ref, handle_ref,
                                         parsed = std::move(parsed)]() {
     EnsureIndexLoaded();
-    struct PrefetchState {
-      std::mutex mu;
-      size_t remaining = 0;
-      std::vector<DownloadOutcome> slots;
-      bool posted = false;
-    };
     auto prefetch_state = std::make_shared<PrefetchState>();
     prefetch_state->remaining = parsed.size();
     prefetch_state->slots.resize(parsed.size());

@@ -1,6 +1,6 @@
 name: xue_hua_navite_cache_manager
 description: "Flutter native network file cache with multi-threaded chunked & resumable downloads, CachedNetworkImage, HTTP 304, LRU/LFU/FIFO/TTL, and checksums."
-version: 1.4.1
+version: 1.5.0
 homepage: https://github.com/Matkurban/xue_hua_navite_cache_manager
 repository: https://github.com/Matkurban/xue_hua_navite_cache_manager
 issue_tracker: https://github.com/Matkurban/xue_hua_navite_cache_manager/issues

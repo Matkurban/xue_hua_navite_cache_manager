@@ -51,7 +51,7 @@ Add `xue_hua_navite_cache_manager` to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  xue_hua_navite_cache_manager: ^1.4.1
+  xue_hua_navite_cache_manager: ^1.5.0
 ```
 
 ### Android

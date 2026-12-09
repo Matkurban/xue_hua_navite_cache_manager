@@ -1,3 +1,20 @@
+## 1.5.0
+
+* **Strict One-Type-Per-File Native Architecture Refactor (All 5 Native Platforms)**:
+  * Refactored all handwritten native source files across **Android** (Kotlin), **iOS** (Swift), **macOS** (Swift), **Windows** (C++), and **Linux** (C++) into clean `config/`, `model/`, `storage/`, `download/`, `plugin/`, and `util/` subdirectories so every native source file defines at most one type (141 source files, 0 violations) while keeping 100% public Dart API, Pigeon protocol, and error-code compatibility.
+  * Updated `windows/CMakeLists.txt` and `linux/CMakeLists.txt` to register all split source files cleanly, and verified recursive `**/*.swift` matching in both `ios/` and `macos/` `.podspec` files.
+* **Cross-Subdirectory Index Flush Race Fixes (All 5 Native Platforms)**:
+  * **Android, iOS & macOS**: Fixed `flushIndexNow` guard condition (`targetSubdir != currentSubdir || !indexLoaded`) so delayed debounced flushes from a previous subdirectory can no longer overwrite the old subdirectory's index file with the newly switched subdirectory's entries.
+  * **Windows & Linux**: Made `FlushIndexSnapshot` / `FlushIndexSnapshotImpl` acquire `config_mutex` then `index_mutex` in the same lock order as config updates, atomically validating `override_subdir` and capturing the entry snapshot before writing to disk.
+* **iOS & macOS (`ChunkedDownloadEngine`) Shutdown & Continuation Safety**:
+  * Added an `isShutDown` lifecycle guard and dedicated `PendingAfterStopItem` callbacks so `shutdown()` cancels and resumes all queued `pendingAfterStop` continuations with a cancellation error (preventing Swift `CheckedContinuation` leaks and indefinite hangs), rejects new `executeDownload` calls after shutdown, and prevents `ensureSessionReady` from recreating a leaked `URLSession` after teardown.
+* **Windows & Linux Concurrency & Checkpoint Safety**:
+  * **Windows & Linux**: Moved cache file deletion (`fs::remove` / `std::remove`) inside the index mutex critical section in `PutRecord`, `RemoveFile`/`RemoveEntry`, `RemoveByTag`/`RemoveEntriesByTag`, and `ClearAll`/`ClearAllEntries` to eliminate ABA races where a concurrent write to the same deterministic cache path could be deleted.
+  * **Windows**: Fixed `ChunkedDownloadEngine::IsKeyActive` to also match `SafeFileStem(key)` so active downloads with non-alphanumeric `customKey` values never have their `.partial` / `.partial.meta.*.tmp` files deleted by cleanup routines.
+  * **Windows & Linux**: Guarded asynchronous `cancelDownload` residual partial-file cleanup callbacks with active-key checks (including `SafeFileStem` matching) before deleting checkpoints, preventing races against newly restarted downloads for the same key.
+* **Web (`304 Not Modified` Cache-Control TTL)**:
+  * Fixed `_handle304Revalidated` to honor `Cache-Control: max-age` response headers when `request.ttlSeconds == null` and `respectHttpCacheHeaders` is enabled, with dedicated unit test coverage.
+
 ## 1.4.1
 
 * **Cross-Platform Security & Disk Filename Hardening (All 5 Native Platforms)**:
